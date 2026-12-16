@@ -50,7 +50,13 @@ jobs:
           cd /d D:\ks\krita
           call env.bat || exit /b 1
           set "CI_COMMIT_SHORT_SHA=%GITHUB_SHA:~0,12%"
-          cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/ks/krita/_install -DBUILD_TESTING=ON -DKRITA_ENABLE_PCH=OFF || exit /b 1
+          rem Use the same LLVM MinGW ABI as the KDE prebuilt dependencies.
+          set "LLVM_MINGW=D:/ks/llvm-mingw-20251118-ucrt-x86_64"
+          set "PATH=D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin;D:\ks\llvm-mingw-20251118-ucrt-x86_64\x86_64-w64-mingw32\bin;D:\ks\cmake-3.31.12-windows-x86_64\bin;D:\ks\ninja;%PATH%"
+          "%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang++.exe" --version || exit /b 1
+          cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/ks/krita/_install -DCMAKE_PREFIX_PATH:PATH=D:/ks/krita/_install -DCMAKE_C_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe -DCMAKE_CXX_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang++.exe -DCMAKE_RC_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe -DCMAKE_MAKE_PROGRAM:FILEPATH=D:/ks/ninja/ninja.exe -DBUILD_TESTING=ON -DKRITA_ENABLE_PCH=OFF || exit /b 1
+          findstr /I /R /C:"^CMAKE_CXX_COMPILER:.*=D:/ks/llvm-mingw" _build\CMakeCache.txt || exit /b 1
+          cmake --build _build --parallel 3 --target kritalutdocker KisOcioDisplayFilterTest || exit /b 1
           cmake --build _build --parallel 3 || exit /b 1
           cmake --install _build || exit /b 1
           set "QT_QPA_PLATFORM=offscreen"
