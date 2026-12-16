@@ -1,0 +1,92 @@
+name: Krita Smooth Windows x64
+on:
+  push:
+    branches: [krita-smooth]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: krita-smooth-windows
+  cancel-in-progress: true
+jobs:
+  portable:
+    if: github.ref == 'refs/heads/krita-smooth'
+    runs-on: windows-2025
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: krita
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Prepare KDE Windows build dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Keep the build prefix short and without spaces.
+          New-Item -ItemType Directory -Path D:\ks | Out-Null
+          Move-Item krita D:\ks\krita
+          Set-Location D:\ks
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://github.com/mstorsjo/llvm-mingw/releases/download/20251118/llvm-mingw-20251118-ucrt-x86_64.zip -OutFile llvm.zip
+          7z x llvm.zip -y
+          Invoke-WebRequest https://github.com/Kitware/CMake/releases/download/v3.31.12/cmake-3.31.12-windows-x86_64.zip -OutFile cmake.zip
+          7z x cmake.zip -y
+          Invoke-WebRequest https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip -OutFile ninja.zip
+          7z x ninja.zip -oninja -y
+          Set-Location D:\ks\krita
+          git clone --depth 1 --branch master https://invent.kde.org/packaging/krita-deps-management.git
+          git clone --depth 1 https://invent.kde.org/packaging/krita-ci-utilities.git krita-deps-management/ci-utilities
+          python -m venv PythonEnv
+          .\PythonEnv\Scripts\python -m pip install -r krita-deps-management/requirements.txt -r krita-deps-management/ci-utilities/requirements-windows.txt
+          .\PythonEnv\Scripts\python krita-deps-management/tools/setup-env.py --full-krita-env -v PythonEnv -p D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin -p D:\ks\llvm-mingw-20251118-ucrt-x86_64\x86_64-w64-mingw32\bin -p D:\ks\cmake-3.31.12-windows-x86_64\bin -p D:\ks\ninja
+      - name: Build, test and package the branch
+        shell: cmd
+        run: |
+          cd /d D:\ks\krita
+          call env.bat || exit /b 1
+          set "CI_COMMIT_SHORT_SHA=%GITHUB_SHA:~0,12%"
+          cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/ks/krita/_install -DBUILD_TESTING=ON -DKRITA_ENABLE_PCH=OFF || exit /b 1
+          cmake --build _build --parallel 3 || exit /b 1
+          cmake --install _build || exit /b 1
+          set "QT_QPA_PLATFORM=offscreen"
+          ctest --test-dir _build --output-on-failure --no-tests=error -R "[Pp]aint_?[Ii]nformation|[Ss]tabiliz" || exit /b 1
+          python -u build-tools/ci-scripts/build-windows-package.py --skip-debug-package || exit /b 1
+      - name: Verify portable archive loads independently
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $packages = @(Get-ChildItem D:\ks\krita\krita-x64-*.zip -File)
+          if ($packages.Count -ne 1) { throw "Expected exactly one portable ZIP, got $($packages.Count)" }
+          7z t $packages[0].FullName
+          7z x $packages[0].FullName -oD:\ks\smoke -y
+          $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
+          if ($exe.Count -ne 1) { throw 'Expected exactly one packaged krita.exe' }
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $p = Start-Process -PassThru -FilePath $exe[0].FullName -ArgumentList '--version' -WorkingDirectory D:\ks\smoke -RedirectStandardOutput D:\ks\version.log -RedirectStandardError D:\ks\version-error.log
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Packaged Krita timed out' }
+          if ($p.ExitCode -ne 0) { throw "Packaged Krita returned $($p.ExitCode)" }
+          $dest = 'D:\ks\Krita-Smooth-win-x64.zip'
+          Copy-Item $packages[0].FullName $dest
+          (Get-FileHash $dest -Algorithm SHA256).Hash | Set-Content "$dest.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Krita-Smooth-win-x64
+          path: |
+            D:/ks/Krita-Smooth-win-x64.zip
+            D:/ks/Krita-Smooth-win-x64.zip.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-diagnostics
+          path: |
+            D:/ks/krita/_build/CMakeFiles/CMakeConfigureLog.yaml
+            D:/ks/krita/_build/Testing/Temporary/LastTest.log
+            D:/ks/version*.log
