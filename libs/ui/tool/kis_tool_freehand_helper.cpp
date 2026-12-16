@@ -25,6 +25,7 @@
 
 #include "kis_update_time_monitor.h"
 #include "kis_stabilized_events_sampler.h"
+#include "kis_stabilizer_filter.h"
 #include "KisStabilizerDelayedPaintHelper.h"
 #include "kis_config.h"
 
@@ -841,39 +842,8 @@ KisToolFreehandHelper::getStabilizedPaintInfo(const QQueue<KisPaintInformation> 
     result.setCanvasMirroredH(lastPaintInfo.canvasMirroredH());
     result.setCanvasMirroredV(lastPaintInfo.canvasMirroredV());
 
-    if (queue.size() > 1) {
-        QQueue<KisPaintInformation>::const_iterator it = queue.constBegin();
-        QQueue<KisPaintInformation>::const_iterator end = queue.constEnd();
-
-        /**
-         * The first point is going to be overridden by lastPaintInfo, skip it.
-         */
-        it++;
-        int i = 2;
-        // The incoming sample is newest; queued samples run oldest to newest.
-        // Linear recency weighting reduces lag without changing the sample window.
-        qreal totalWeight = queue.size();
-
-        if (m_d->smoothingOptions->stabilizeSensors()) {
-            while (it != end) {
-                const qreal weight = i - 1;
-                const qreal k = totalWeight / (totalWeight + weight);
-                totalWeight += weight;
-                result.KisPaintInformation::mixOtherWithoutTime(k, *it);
-                it++;
-                i++;
-            }
-        } else{
-            while (it != end) {
-                const qreal weight = i - 1;
-                const qreal k = totalWeight / (totalWeight + weight);
-                totalWeight += weight;
-                result.KisPaintInformation::mixOtherOnlyPosition(k, *it);
-                it++;
-                i++;
-            }
-        }
-    }
+    applyKisStabilizerFilter(result, queue, m_d->resources->effectiveZoom(),
+                             m_d->smoothingOptions->stabilizeSensors());
 
     return result;
 }

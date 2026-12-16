@@ -8,6 +8,8 @@
 
 #include "kis_stabilized_events_sampler.h"
 #include "kis_paint_information.h"
+#include "../tool/kis_stabilizer_filter.h"
+#include <limits>
 
 void KisStabilizedEventsSamplerTest::test()
 {
@@ -47,6 +49,38 @@ void KisStabilizedEventsSamplerTest::test()
     QVERIFY(numTotal >= 6);
     QVERIFY(num1 >= 3);
     QVERIFY(num2 >= 3);
+}
+
+void KisStabilizedEventsSamplerTest::testAdaptiveFilter()
+{
+    QQueue<KisPaintInformation> history;
+    history.enqueue(KisPaintInformation(QPointF(999, 0), 1.0));
+    history.enqueue(KisPaintInformation(QPointF(10, 0), 0.0));
+    history.enqueue(KisPaintInformation(QPointF(20, 0), 0.0));
+    history.enqueue(KisPaintInformation(QPointF(30, 0), 0.0));
+
+    const KisPaintInformation incoming(QPointF(40, 0), 1.0);
+    KisPaintInformation fast(incoming);
+    applyKisStabilizerFilter(fast, history, 1.0, false);
+    QCOMPARE(fast.pressure(), qreal(1.0));
+    QVERIFY(fast.pos().x() > 30.0 && fast.pos().x() <= 40.0);
+
+    KisPaintInformation slow(incoming);
+    applyKisStabilizerFilter(slow, history, 0.01, true);
+    QCOMPARE(slow.pos(), QPointF(30, 0));
+    QVERIFY(qAbs(slow.pressure() - qreal(4.0 / 7.0)) < 1e-6);
+
+    for (const qreal zoom : {std::numeric_limits<qreal>::quiet_NaN(),
+                             std::numeric_limits<qreal>::infinity()}) {
+        KisPaintInformation invalid(incoming);
+        applyKisStabilizerFilter(invalid, history, zoom, false);
+        QCOMPARE(invalid.pos(), slow.pos());
+    }
+
+    KisPaintInformation degenerate(incoming);
+    applyKisStabilizerFilter(degenerate, {}, 1.0, true);
+    QCOMPARE(degenerate.pos(), incoming.pos());
+    QCOMPARE(degenerate.pressure(), incoming.pressure());
 }
 
 SIMPLE_TEST_MAIN(KisStabilizedEventsSamplerTest)
