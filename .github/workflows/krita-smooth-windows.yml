@@ -67,7 +67,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $packages = @(Get-ChildItem D:\ks\krita\krita-x64-*.zip -File)
+          $packages = @(Get-ChildItem D:\ks\krita\krita-x64-*.zip -File | Where-Object { $_.Name -notlike '*-dbg.zip' })
           if ($packages.Count -ne 1) { throw "Expected exactly one portable ZIP, got $($packages.Count)" }
           7z t $packages[0].FullName
           7z x $packages[0].FullName -oD:\ks\smoke -y
