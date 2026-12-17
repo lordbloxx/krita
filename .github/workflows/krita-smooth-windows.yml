@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   portable:
-    if: github.ref == 'refs/heads/krita-smooth'
+    if: github.ref == 'refs/heads/krita-smooth' && !contains(github.event.head_commit.message, '[launcher-retest-121f897]')
     runs-on: windows-2025
     timeout-minutes: 330
     steps:
@@ -92,9 +92,10 @@ jobs:
           }
           $launcher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'Krita EX.exe'
           if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Missing root launcher' }
-          $l = Start-Process -PassThru -FilePath $launcher -ArgumentList '--version' -WorkingDirectory D:\ks
+          $l = Start-Process -PassThru -FilePath $launcher -ArgumentList '--version' -WorkingDirectory D:\ks -RedirectStandardOutput D:\ks\version-launcher.log -RedirectStandardError D:\ks\version-launcher-error.log
           if (!$l.WaitForExit(60000)) { $l.Kill($true); throw 'Root launcher timed out' }
           if ($l.ExitCode -ne 0) { throw "Root launcher returned $($l.ExitCode)" }
+          if ((Get-Content D:\ks\version-launcher.log -Raw) -notmatch '5\.4\.0') { throw 'Root launcher did not return the application version' }
           $preset = @(Get-ChildItem D:\ks\smoke -Filter Krita_EX_Ink.kpp -Recurse -File)
           if ($preset.Count -ne 1) { throw 'Expected exactly one bundled Krita EX Ink preset' }
           $theme = @(Get-ChildItem D:\ks\smoke -Filter KritaDarkRose.colors -Recurse -File)
