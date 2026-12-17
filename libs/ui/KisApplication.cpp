@@ -217,8 +217,7 @@ public:
     ~ResetStarting()  {
 
         if (m_splash) {
-            m_splash->hide();
-            m_splash->deleteLater();
+            m_splash->finishAndDelete();
         }
     }
 
@@ -894,11 +893,12 @@ void KisApplication::setSplashScreen(QWidget *splashScreen)
 void KisApplication::setSplashScreenLoadingText(const QString &textToLoad)
 {
     if (d->splashScreen) {
-        d->splashScreen->setLoadingText(textToLoad);
         d->splashScreen->repaint();
     }
 #ifdef Q_OS_ANDROID
     KisAndroidDonations::setLoadingText(textToLoad);
+#else
+    Q_UNUSED(textToLoad); // The desktop splash never displays startup status text.
 #endif
 }
 

@@ -10,9 +10,9 @@
 #include <QWidget>
 #include <QTimer>
 #include <QVector>
+#include <QElapsedTimer>
+#include <QPixmap>
 
-class QPixmap;
-class QLabel;
 
 #include "kritaui_export.h"
 
@@ -39,26 +39,22 @@ public:
 
     void show();
 
-    void setLoadingText(QString text);
+    void finishAndDelete();
 
     static Source getCurrentSource();
     static Source getAvailableSource(const QString &key);
     static bool canChooseSplashScreen();
     static QVector<Source> getSources();
 
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
 private:
-    void updateSplashImage(const int height);
-
-    static QString defaultSplashResourcePath();
-
-    QTimer m_timer;
-    bool m_displayLinks { false };
-    QLabel* m_lblSplash;
-    QLabel *m_brandingLabel;
-    QLabel *m_bannerLabel;
-    QLabel *m_loadingTextLabel;
-    QLabel *m_artCreditsLabel;
-    QString m_versionHtml;
+    QTimer m_animationTick;
+    QElapsedTimer m_animationClock;
+    QPixmap m_logo;
+    bool m_finishing {false};
+    qreal m_exitProgress {0};
 };
 
 #endif // KIS_SPLASH_SCREEN_H

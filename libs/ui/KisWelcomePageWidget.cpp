@@ -1,4 +1,3 @@
-
 /* This file is part of the KDE project
  * SPDX-FileCopyrightText: 2018 Scott Petrovic <scottpetrovic@gmail.com>
  * SPDX-FileCopyrightText: 2021 L. E. Segovia <amy@amyspark.me>
@@ -7,935 +6,483 @@
  */
 
 #include "KisWelcomePageWidget.h"
-#include "KisRecentDocumentsModelWrapper.h"
-#include <QDesktopServices>
-#include <QMimeData>
-#include <QPixmap>
+
+#include <QApplication>
+#include <QDebug>
+#include <QDragEnterEvent>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
-#include <QIcon>
-#include <QMessageBox>
-#include <QTemporaryFile>
-#include <QBuffer>
-#include <QNetworkAccessManager>
-#include <QEventLoop>
-#include <QDomDocument>
-
-#include "KisRemoteFileFetcher.h"
-#include "kactioncollection.h"
-#include "kis_action.h"
-#include "kis_action_manager.h"
-#include "dialogs/KisDlgCreateNewDocument.h"
-#include <KisMimeDatabase.h>
-#include <KisApplication.h>
-
-#include "KConfigGroup"
-#include "KSharedConfig"
-
-#include <QListWidget>
-#include <QListWidgetItem>
+#include <QListView>
 #include <QMenu>
-#include <QScrollBar>
-
-#include "kis_clipboard.h"
-#include "kis_icon_utils.h"
-#include <kis_painting_tweaks.h>
-#include "KoStore.h"
-#include "kis_config.h"
-#include "KisDocument.h"
-#include <kis_image.h>
-#include <kis_paint_device.h>
-#include <KisPart.h>
-#include <KisKineticScroller.h>
-#include "KisMainWindow.h"
-
-#include <utils/KisUpdaterBase.h>
-#include <KisWebsiteLanguages.h>
-
-#include <QCoreApplication>
-#include <kis_debug.h>
-#include <QDir>
-
-#include <array>
-
-#include "config-updaters.h"
-
-#ifdef ENABLE_UPDATERS
-#ifdef Q_OS_LINUX
-#include <utils/KisAppimageUpdater.h>
-#endif
-
-#include <utils/KisManualUpdater.h>
-#endif
-
-#include <klocalizedstring.h>
-#include <KritaVersionWrapper.h>
-
-#include <KisUsageLogger.h>
-#include <QSysInfo>
-#include <kis_config.h>
-#include <kis_image_config.h>
-#include "opengl/kis_opengl.h"
-
-#ifdef Q_OS_WIN
-#include <KisWindowsPackageUtils.h>
-#endif
-
-#ifdef Q_OS_MACOS
-#include "libs/macosutils/KisMacosEntitlements.h"
-#endif
-
-#ifdef Q_OS_ANDROID
-#include "KisAndroidDonations.h"
-#include <QFontMetrics>
-#include <QPaintDevice>
+#include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
-#include <QRandomGenerator>
-#endif
+#include <QPersistentModelIndex>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QStyledItemDelegate>
+#include <QTemporaryFile>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
+#include <klocalizedstring.h>
+#include "KisMainWindow.h"
+#include "KisRecentDocumentsModelWrapper.h"
+#include "KisRemoteFileFetcher.h"
+#include "KisViewManager.h"
+#include "dialogs/KisDlgCreateNewDocument.h"
+#include "kis_action.h"
+#include "kis_action_manager.h"
+#include "kis_clipboard.h"
+#include "kis_painting_tweaks.h"
 
-// class to override item height for Breeze since qss seems to not work
-class RecentItemDelegate : public QStyledItemDelegate
+namespace
 {
-    int itemHeight = 0;
+class RecentArtworkDelegate : public QStyledItemDelegate
+{
 public:
-    RecentItemDelegate(QObject *parent = 0)
-        : QStyledItemDelegate(parent)
+    explicit RecentArtworkDelegate(QObject *parent) : QStyledItemDelegate(parent) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
     {
+        return QSize(158, 105);
     }
 
-    void setItemHeight(int itemHeight)
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
     {
-        this->itemHeight = itemHeight;
-    }
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QRect rect = option.rect.adjusted(2, 2, -2, -2);
+        const auto &palette = option.palette;
+        const QColor accent = palette.color(QPalette::Highlight);
+        const bool emphatic = option.state & (QStyle::State_Selected | QStyle::State_MouseOver | QStyle::State_HasFocus);
+        painter->setBrush(palette.brush(QPalette::Button));
+        painter->setPen(emphatic ? accent : palette.color(QPalette::Mid));
+        painter->drawRoundedRect(QRectF(rect), 11, 11);
 
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &/*index*/) const override
-    {
-        return QSize(option.rect.width(), itemHeight);
+        const QRect preview = rect.adjusted(7, 7, -7, -26);
+        QPainterPath artwork;
+        artwork.addRoundedRect(QRectF(preview), 7, 7);
+        painter->save();
+        painter->setClipPath(artwork);
+        painter->fillRect(preview, palette.brush(QPalette::Base));
+        const QIcon thumbnail = index.data(Qt::DecorationRole).value<QIcon>();
+        thumbnail.paint(painter, preview, Qt::AlignCenter);
+        painter->restore();
+
+        const QRect caption(rect.left() + 9, preview.bottom() + 3, rect.width() - 18, 19);
+        const QString filename = option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString(),
+                                                                Qt::ElideMiddle, caption.width());
+        painter->setPen(palette.color(QPalette::ButtonText));
+        painter->drawText(caption, Qt::AlignHCenter | Qt::AlignVCenter, filename);
+        painter->restore();
     }
 };
 
+QIcon actionOutline(bool newFile, const QColor &ink)
+{
+    // Native vector shapes, rasterized once per palette change for the
+    // two tiles; provide standard and HiDPI sizes without disk assets.
+    QIcon icon;
+    for (int scale : {1, 2}) {
+        QPixmap buffer(54 * scale, 54 * scale);
+        buffer.setDevicePixelRatio(scale);
+        buffer.fill(Qt::transparent);
+        QPainter painter(&buffer);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(ink, 2.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        QPainterPath outline;
+        if (newFile) {
+            outline.moveTo(23, 47);
+            outline.lineTo(13, 47);
+            outline.quadTo(8, 47, 8, 42);
+            outline.lineTo(8, 11);
+            outline.quadTo(8, 6, 13, 6);
+            outline.lineTo(28, 6);
+            outline.lineTo(42, 20);
+            outline.lineTo(42, 28);
+            outline.moveTo(28, 6);
+            outline.lineTo(28, 17);
+            outline.quadTo(28, 20, 31, 20);
+            outline.lineTo(42, 20);
+            outline.moveTo(28, 38);
+            outline.lineTo(46, 38);
+            outline.moveTo(37, 29);
+            outline.lineTo(37, 47);
+        } else {
+            outline.moveTo(6, 45);
+            outline.quadTo(3, 45, 3, 41);
+            outline.lineTo(3, 13);
+            outline.quadTo(3, 9, 7, 9);
+            outline.lineTo(23, 9);
+            outline.lineTo(31, 17);
+            outline.lineTo(47, 17);
+            outline.quadTo(51, 17, 51, 21);
+            outline.lineTo(51, 41);
+            outline.quadTo(51, 45, 47, 45);
+            outline.closeSubpath();
+        }
+        painter.drawPath(outline);
+        painter.end();
+        icon.addPixmap(buffer);
+    }
+    return icon;
+}
+
+QToolButton *createAction(QWidget *parent, const QString &name, const QString &text)
+{
+    auto *button = new QToolButton(parent);
+    button->setObjectName(name);
+    button->setText(text);
+    button->setAccessibleName(text);
+    button->setIconSize(QSize(54, 54));
+    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setMinimumSize(138, 116);
+    button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    return button;
+}
+}
 
 KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     : QWidget(parent)
 {
-    setupUi(this);
-
-    // Keep document creation and recent files prominent. The EX fork does not
-    // show the upstream promotional/news column on its welcome screen.
-    auto *exLogo = new QLabel(widgetCenter);
-    exLogo->setPixmap(qApp->windowIcon().pixmap(40, 40));
-    exLogo->setAccessibleName(qApp->applicationDisplayName());
-    horizontalLayout_13->insertWidget(0, exLogo);
-    widgetRight->hide();
-    stkSupport->hide();
-    helpTitleLabel->hide();
-    userManualIcon->hide();
-    supportKritaIcon->hide();
-    kdeIcon->hide();
-    sourceCodeIcon->hide();
-    gettingStartedIcon->hide();
-    userCommunityIcon->hide();
-    kritaWebsiteIcon->hide();
-    manualLink->hide();
-    supportKritaLink->hide();
-    poweredByKDELink->hide();
-    sourceCodeLink->hide();
-    gettingStartedLink->hide();
-    userCommunityLink->hide();
-    kritaWebsiteLink->hide();
-
-    // URLs that go to web browser...
-    devBuildIcon->setIcon(KisIconUtils::loadIcon("warning"));
-    devBuildLabel->setVisible(false);
-    updaterFrame->setVisible(false);
-    versionNotificationLabel->setVisible(false);
-    bnVersionUpdate->setVisible(false);
-    bnErrorDetails->setVisible(false);
-
-    // Recent docs...
-    recentDocumentsListView->setDragEnabled(false);
-    recentDocumentsListView->viewport()->setAutoFillBackground(false);
-    recentDocumentsListView->setSpacing(2);
-    recentDocumentsListView->installEventFilter(this);
-    recentDocumentsListView->setViewMode(QListView::IconMode);
-    recentDocumentsListView->setSelectionMode(QAbstractItemView::NoSelection);
-    recentDocumentsListView->setVerticalScrollMode(QListView::ScrollPerPixel);
-    recentDocumentsListView->verticalScrollBar()->setSingleStep(50);
-    {
-        QScroller* scroller = KisKineticScroller::createPreconfiguredScroller(recentDocumentsListView);
-        if (scroller) {
-            connect(scroller, SIGNAL(stateChanged(QScroller::State)), this, SLOT(slotScrollerStateChanged(QScroller::State)));
-        }
-    }
-    recentDocumentsListView->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(recentDocumentsListView, SIGNAL(customContextMenuRequested(QPoint)), SLOT(slotRecentDocContextMenuRequest(QPoint)));
-    recentFilesResized();
-
-    // News widget...
-    QMenu *newsOptionsMenu = new QMenu(this);
-    newsOptionsMenu->setToolTipsVisible(true);
-    m_enableNewsAction = newsOptionsMenu->addAction(i18n("Automatically check for updates"));
-    m_enableNewsAction->setToolTip(i18n("Show news about Krita: this needs internet to retrieve information from the krita.org website"));
-    m_enableNewsAction->setCheckable(true);
-
-    newsOptionsMenu->addSection(i18n("Language"));
-    QAction *newsInfoAction = newsOptionsMenu->addAction(i18n("English news is always up to date."));
-    newsInfoAction->setEnabled(false);
-
-    setupNewsLangSelection(newsOptionsMenu);
-    btnNewsOptions->setMenu(newsOptionsMenu);
-
-    checkNowButton->setIcon(KisIconUtils::loadIcon(QStringLiteral("view-refresh")));
-
-    labelSupportText->setFont(largerFont());
-
-    connect(btnDismisAll, SIGNAL(clicked()), newsWidget, SLOT(dismissAll()));
-    connect(newsWidget, SIGNAL(newsStateChanged(bool)), this, SLOT(newsStateChanged(bool)));
-    newsStateChanged(false);
-
-    connect(m_enableNewsAction, SIGNAL(triggered(bool)), this, SLOT(slotSetNewsEnabled(bool)));
-    connect(enableNewsBox, SIGNAL(clicked(bool)), this, SLOT(slotSetNewsEnabled(bool)));
-    connect(checkNowButton, SIGNAL(clicked()), this, SLOT(slotCheckNews()));
-
-    supporterBadge->hide();
-    wdgAndroidSupportBanner->hide();
-#ifdef Q_OS_ANDROID
-    initDonations();
-#endif
-
-    // The fork has no upstream update/news service. Avoid background network
-    // requests and misleading offers to install the official app.
-    m_enableNewsAction->setChecked(false);
-    enableNewsBox->setChecked(false);
-    newsWidget->hide();
-
-    // Drop area..
     setAcceptDrops(true);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(22, 18, 22, 18);
+
+    // Main window temporarily disables this frame while dispatching a drop.
+    dropFrameBorder = new QFrame(this);
+    auto *body = new QVBoxLayout(dropFrameBorder);
+    body->setContentsMargins(10, 6, 10, 6);
+    body->setSpacing(14);
+    layout->addWidget(dropFrameBorder);
+
+    body->addStretch(2);
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(16);
+    actions->addStretch();
+    m_newFile = createAction(this, QStringLiteral("exWelcomeNew"), i18n("New Document"));
+    m_openFile = createAction(this, QStringLiteral("exWelcomeOpen"), i18n("Open Document"));
+    actions->addWidget(m_newFile);
+    actions->addWidget(m_openFile);
+    actions->addStretch();
+    body->addLayout(actions);
+    body->addStretch(2);
+
+    m_recentPanel = new QFrame(this);
+    m_recentPanel->setObjectName(QStringLiteral("exWelcomeRecents"));
+    auto *recentLayout = new QVBoxLayout(m_recentPanel);
+    recentLayout->setContentsMargins(13, 8, 13, 8);
+    recentLayout->setSpacing(4);
+    recentLayout->addWidget(new QLabel(i18n("Recent Documents"), m_recentPanel));
+    m_emptyState = new QLabel(i18n("No recent documents"), m_recentPanel);
+    m_emptyState->setAlignment(Qt::AlignCenter);
+    m_emptyState->setMinimumHeight(75);
+    recentLayout->addWidget(m_emptyState);
+
+    auto *row = new QHBoxLayout;
+    auto *previous = new QToolButton(m_recentPanel);
+    previous->setArrowType(Qt::LeftArrow);
+    previous->setAccessibleName(i18n("Previous recent documents"));
+    previous->setToolTip(previous->accessibleName());
+    auto *next = new QToolButton(m_recentPanel);
+    next->setArrowType(Qt::RightArrow);
+    next->setAccessibleName(i18n("Next recent documents"));
+    next->setToolTip(next->accessibleName());
+    m_recentFiles = new QListView(m_recentPanel);
+    m_recentFiles->setAccessibleName(i18n("Recent Documents"));
+    m_recentFiles->setFrameShape(QFrame::NoFrame);
+    m_recentFiles->setFlow(QListView::LeftToRight);
+    m_recentFiles->setWrapping(false);
+    m_recentFiles->setMovement(QListView::Static);
+    m_recentFiles->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_recentFiles->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_recentFiles->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    // Keep the horizontal scroll range for the arrows without taking room for a scrollbar.
+    m_recentFiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_recentFiles->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_recentFiles->setUniformItemSizes(true);
+    m_recentFiles->setFixedHeight(111);
+    m_recentFiles->setSpacing(3);
+    m_recentFiles->setMouseTracking(true);
+    m_recentFiles->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_recentFiles->setItemDelegate(new RecentArtworkDelegate(m_recentFiles));
+    m_recentFiles->viewport()->installEventFilter(this);
+    row->addWidget(previous);
+    row->addWidget(m_recentFiles, 1);
+    row->addWidget(next);
+    auto *recentRow = new QWidget(m_recentPanel);
+    row->setContentsMargins(0, 0, 0, 0);
+    recentRow->setLayout(row);
+    recentLayout->addWidget(recentRow);
+    body->addWidget(m_recentPanel);
+    body->addStretch(1);
+
+    auto *scroll = m_recentFiles->horizontalScrollBar();
+    auto updateArrows = [=]() {
+        previous->setEnabled(scroll->value() > scroll->minimum());
+        next->setEnabled(scroll->value() < scroll->maximum());
+    };
+    auto movePage = [=](int direction) {
+        const int step = qMax(158, m_recentFiles->viewport()->width() - 158);
+        scroll->setValue(scroll->value() + direction * step);
+    };
+    connect(previous, &QToolButton::clicked, this, [=] { movePage(-1); });
+    connect(next, &QToolButton::clicked, this, [=] { movePage(1); });
+    connect(scroll, &QScrollBar::valueChanged, this, updateArrows);
+    connect(scroll, &QScrollBar::rangeChanged, this, updateArrows);
+    connect(m_recentFiles, &QListView::clicked, this, &KisWelcomePageWidget::openRecentDocument);
+    connect(m_recentFiles, &QListView::customContextMenuRequested, this, &KisWelcomePageWidget::showRecentContextMenu);
+    for (const int key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto *openSelected = new QShortcut(QKeySequence(key), m_recentFiles);
+        openSelected->setContext(Qt::WidgetShortcut);
+        connect(openSelected, &QShortcut::activated, this, [this] {
+            openRecentDocument(m_recentFiles->currentIndex());
+        });
+    }
+    updateArrows();
+    updateRecentFiles();
+    slotUpdateThemeColors();
 }
 
-KisWelcomePageWidget::~KisWelcomePageWidget()
+void KisWelcomePageWidget::setMainWindow(KisMainWindow *mainWindow)
 {
+    if (!mainWindow || m_mainWindow) {
+        return;
+    }
+    m_mainWindow = mainWindow;
+    connect(m_newFile, &QToolButton::clicked, this, [this] { m_mainWindow->slotFileNew(); });
+    connect(m_openFile, &QToolButton::clicked, this, [this] { m_mainWindow->slotFileOpen(); });
+
+    auto *manager = mainWindow->viewManager()->actionManager();
+    const auto attachShortcutHint = [manager](QToolButton *button, const QString &name) {
+        if (auto *action = manager->actionByName(name)) {
+            const auto shortcut = action->shortcut().toString(QKeySequence::NativeText);
+            if (!shortcut.isEmpty()) {
+                button->setToolTip(QStringLiteral("%1 (%2)").arg(button->text(), shortcut));
+            }
+        }
+    };
+    attachShortcutHint(m_newFile, QStringLiteral("file_new"));
+    attachShortcutHint(m_openFile, QStringLiteral("file_open"));
+    if (auto *paste = manager->actionByName(QStringLiteral("edit_paste"))) {
+        connect(paste, &QAction::triggered, this, &KisWelcomePageWidget::showPasteDialog);
+    }
+
+    auto *recents = KisRecentDocumentsModelWrapper::instance();
+    m_recentFiles->setModel(&recents->model());
+    connect(recents, &KisRecentDocumentsModelWrapper::sigModelIsUpToDate, this, &KisWelcomePageWidget::updateRecentFiles);
+    updateRecentFiles();
 }
 
-void KisWelcomePageWidget::setMainWindow(KisMainWindow* mainWin)
+void KisWelcomePageWidget::updateRecentFiles()
 {
-    if (mainWin) {
-        m_mainWindow = mainWin;
+    const bool available = m_recentFiles->model() && m_recentFiles->model()->rowCount() > 0;
+    m_recentFiles->parentWidget()->setVisible(available);
+    m_emptyState->setVisible(!available);
+}
 
-        // set the shortcut links from actions (only if a shortcut exists)
-        KisActionManager *actionManager = mainWin->viewManager()->actionManager();
-        updateShortcutLink(newFileLink, newFileLinkShortcut, actionManager->actionByName(QStringLiteral("file_new")));
-        updateShortcutLink(openFileLink, openFileShortcut, actionManager->actionByName(QStringLiteral("file_open")));
-        connect(recentDocumentsListView, SIGNAL(clicked(QModelIndex)), this, SLOT(recentDocumentClicked(QModelIndex)));
-        // we need the view manager to actually call actions, so don't create the connections
-        // until after the view manager is set
-        connect(newFileLink, SIGNAL(clicked(bool)), this, SLOT(slotNewFileClicked()));
-        connect(openFileLink, SIGNAL(clicked(bool)), this, SLOT(slotOpenFileClicked()));
-        connect(clearRecentFilesLink, SIGNAL(clicked(bool)), mainWin, SLOT(clearRecentFiles()));
-
-        KisAction *pasteAction = mainWin->viewManager()->actionManager()->actionByName("edit_paste");
-        connect(pasteAction, SIGNAL(triggered()), this, SLOT(slotPaste()));
-
-        slotUpdateThemeColors();
-
-
-        KisRecentDocumentsModelWrapper *recentFilesModel = KisRecentDocumentsModelWrapper::instance();
-        connect(recentFilesModel, SIGNAL(sigModelIsUpToDate()), this, SLOT(slotRecentFilesModelIsUpToDate()));
-        recentDocumentsListView->setModel(&recentFilesModel->model());
-        slotRecentFilesModelIsUpToDate();
+void KisWelcomePageWidget::openRecentDocument(const QModelIndex &index)
+{
+    if (!m_mainWindow || !index.isValid()) {
+        return;
+    }
+    const auto path = index.data(Qt::ToolTipRole).toString();
+    if (!path.isEmpty()) {
+        m_mainWindow->openDocument(path, KisMainWindow::None);
     }
 }
 
-
-void KisWelcomePageWidget::showDropAreaIndicator(bool show)
+void KisWelcomePageWidget::showRecentContextMenu(const QPoint &pos)
 {
-    if (!show) {
-        QString dropFrameStyle = QStringLiteral("QFrame#dropAreaIndicator { border: 2px solid transparent }");
-        dropFrameBorder->setStyleSheet(dropFrameStyle);
-    } else {
-        QColor textColor = qApp->palette().color(QPalette::Text);
-        QColor backgroundColor = qApp->palette().color(QPalette::Window);
-        QColor blendedColor = KisPaintingTweaks::blendColors(textColor, backgroundColor, 0.8);
-
-        // QColor.name() turns it into a hex/web format
-        QString dropFrameStyle = QString("QFrame#dropAreaIndicator { border: 2px dotted ").append(blendedColor.name()).append(" }") ;
-        dropFrameBorder->setStyleSheet(dropFrameStyle);
+    if (!m_mainWindow) {
+        return;
     }
+    const QPersistentModelIndex index(m_recentFiles->indexAt(pos));
+    QMenu menu(this);
+    QAction *forget = nullptr;
+    if (index.isValid()) {
+        forget = menu.addAction(i18n("Forget “%1”", index.data(Qt::DisplayRole).toString()));
+    }
+    auto *clear = menu.addAction(i18n("Clear Recent Files"));
+    auto *chosen = menu.exec(m_recentFiles->viewport()->mapToGlobal(pos));
+    if (chosen && chosen == forget && index.isValid()) {
+        m_mainWindow->removeRecentFile(index.data(Qt::ToolTipRole).toString());
+    } else if (chosen == clear) {
+        m_mainWindow->clearRecentFiles();
+    }
+}
+
+void KisWelcomePageWidget::showPasteDialog()
+{
+    if (!isVisible() || !KisClipboard::instance()->hasImage()) {
+        return;
+    }
+    KisDlgCreateNewDocument dialog(this);
+    dialog.SelectPage(KisDlgCreateNewDocument::Page::CreateFromClipboard);
+    dialog.exec();
 }
 
 void KisWelcomePageWidget::slotUpdateThemeColors()
 {
-    textColor = qApp->palette().color(QPalette::Text);
-    backgroundColor = qApp->palette().color(QPalette::Window);
-
-    // make the welcome screen labels a subtle color so it doesn't clash with the main UI elements
-    blendedColor = KisPaintingTweaks::blendColors(textColor, backgroundColor, 0.8);
-    // only apply color to the widget itself, not to the tooltip or something
-    blendedStyle = "QWidget{color: " + blendedColor.name() + "}";
-
-    // what labels to change the color...
-    startTitleLabel->setStyleSheet(blendedStyle);
-    recentDocumentsLabel->setStyleSheet(blendedStyle);
-    helpTitleLabel->setStyleSheet(blendedStyle);
-    newsTitleLabel->setStyleSheet(blendedStyle);
-    newFileLinkShortcut->setStyleSheet(blendedStyle);
-    openFileShortcut->setStyleSheet(blendedStyle);
-    clearRecentFilesLink->setStyleSheet(blendedStyle);
-    recentDocumentsListView->setStyleSheet(blendedStyle);
-    newsWidget->setStyleSheet(blendedStyle);
-
-#ifdef Q_OS_ANDROID
-    blendedStyle = blendedStyle + "\nQPushButton { padding: 10px }";
-#endif
-
-    newFileLink->setStyleSheet(blendedStyle);
-    openFileLink->setStyleSheet(blendedStyle);
-
-    // make drop area QFrame have a dotted line
-    dropFrameBorder->setObjectName("dropAreaIndicator");
-    QString dropFrameStyle = QString("QFrame#dropAreaIndicator { border: 4px dotted ").append(blendedColor.name()).append("}");
-    dropFrameBorder->setStyleSheet(dropFrameStyle);
-
-    // only show drop area when we have a document over the empty area
-    showDropAreaIndicator(false);
-
-    // add icons for new and open settings to make them stand out a bit more
-    openFileLink->setIconSize(QSize(48, 48));
-    newFileLink->setIconSize(QSize(48, 48));
-
-    openFileLink->setIcon(KisIconUtils::loadIcon("document-open"));
-    newFileLink->setIcon(KisIconUtils::loadIcon("document-new"));
-
-    btnNewsOptions->setIcon(KisIconUtils::loadIcon("view-choose"));
-    btnNewsOptions->setFlat(true);
-
-    notifyIcon->setIcon(KisIconUtils::loadIcon("notification-dot"));
-
-    supportKritaIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("support-krita")));
-    userManualIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("help-contents")));
-    gettingStartedIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("get_started")));
-    userCommunityIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("comunity")));
-    kritaWebsiteIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("website")));
-    sourceCodeIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("code")));
-    kdeIcon->setIcon(KisIconUtils::loadIcon(QStringLiteral("kde")));
-
-    // HTML links seem to be a bit more stubborn with theme changes... setting inline styles to help with color change
-    userCommunityLink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://krita-artists.org\">")
-                               .append(i18n("User Community")).append("</a>"));
-
-    gettingStartedLink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://docs.krita.org/user_manual/getting_started.html\">")
-                                .append(i18n("Getting Started")).append("</a>"));
-
-    manualLink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://docs.krita.org\">")
-                        .append(i18n("User Manual")).append("</a>"));
-
-    supportKritaLink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://krita.org/support-us/donations?" + analyticsString + "donations" + "\">")
-                              .append(i18n("Support Krita")).append("</a>"));
-
-    kritaWebsiteLink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://www.krita.org?" + analyticsString + "marketing-site" + "\">")
-                              .append(i18n("Krita Website")).append("</a>"));
-
-    sourceCodeLink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://invent.kde.org/graphics/krita\">")
-                            .append(i18n("Source Code")).append("</a>"));
-
-    poweredByKDELink->setText(QString("<a style=\"color: " + blendedColor.name() + " \" href=\"https://userbase.kde.org/What_is_KDE\">")
-                              .append(i18n("Powered by KDE")).append("</a>"));
-
-    const QColor frameColor = KisPaintingTweaks::blendColors(textColor, backgroundColor, 0.1);
-    const QString &frameQss = "{border: 1px solid " + frameColor.name() + "}";
-    recentDocsStackedWidget->setStyleSheet("QStackedWidget#recentDocsStackedWidget" + frameQss);
-    newsFrame->setStyleSheet("QFrame#newsFrame" + frameQss);
-
-    // show the dev version labels, if dev version is detected
-    showDevVersionHighlight();
-
-#ifdef ENABLE_UPDATERS
-    updateVersionUpdaterFrame(); // updater frame
-#endif
-
-#ifdef Q_OS_MACOS
-    // macOS store version should not contain external links containing donation buttons or forms
-    if (KisMacosEntitlements().sandbox()) {
-        supportKritaLink->hide();
-        supportKritaIcon->hide();
-        labelSupportText->hide();
-        kritaWebsiteLink->hide();
-        kritaWebsiteIcon->hide();
-    }
-#endif
+    const auto colors = QApplication::palette();
+    const auto button = colors.color(QPalette::Button);
+    const auto foreground = colors.color(QPalette::ButtonText);
+    const auto accent = colors.color(QPalette::Highlight);
+    m_newFile->setIcon(actionOutline(true, foreground));
+    m_openFile->setIcon(actionOutline(false, foreground));
+    const auto edge = KisPaintingTweaks::blendColors(button, accent, 0.66);
+    const auto warm = KisPaintingTweaks::blendColors(button, accent, 0.77);
+    const QString cards = QStringLiteral(
+        "QToolButton { background: %1; color:%2; border:1px solid %3; border-radius:19px; padding:12px; } "
+        "QToolButton:hover,QToolButton:focus { border:2px solid %4; padding:11px; }"
+        "QToolButton:pressed { background:%5; }")
+        .arg(button.name(), foreground.name(), edge.name(), accent.name(), warm.name());
+    m_openFile->setStyleSheet(cards);
+    m_newFile->setStyleSheet(cards + QStringLiteral(
+        "QToolButton#exWelcomeNew { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %1,stop:1 %2); border-color:%3; }")
+        .arg(warm.name(), button.name(), accent.name()));
+    m_recentPanel->setStyleSheet(QStringLiteral(
+        "QFrame#exWelcomeRecents { background:%1; border:1px solid %2; border-radius:15px; } "
+        "QListView { background:transparent; }")
+        .arg(colors.color(QPalette::Window).name(), edge.name()));
+    m_recentFiles->viewport()->setAutoFillBackground(false);
+    m_recentFiles->viewport()->update();
+    update();
 }
 
-void KisWelcomePageWidget::dragEnterEvent(QDragEnterEvent *event)
+void KisWelcomePageWidget::paintEvent(QPaintEvent *)
 {
-    showDropAreaIndicator(true);
-    if (event->mimeData()->hasUrls() ||
-        event->mimeData()->hasFormat("application/x-krita-node-internal-pointer") ||
-        event->mimeData()->hasFormat("application/x-qt-image")) {
-        return event->accept();
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const auto colors = palette();
+    const QColor base = colors.color(QPalette::Window);
+    const QColor accent = colors.color(QPalette::Highlight);
+    const QRectF area(rect());
+    const qreal w = area.width(), h = area.height();
+
+    QLinearGradient backdrop(area.topLeft(), area.bottomRight());
+    backdrop.setColorAt(0, KisPaintingTweaks::blendColors(base, accent, 0.84));
+    backdrop.setColorAt(0.46, base);
+    backdrop.setColorAt(1, KisPaintingTweaks::blendColors(base, accent, 0.80));
+    painter.fillRect(area, backdrop);
+
+    auto band = [&](bool top) {
+        auto point = [=](qreal x, qreal y) -> QPointF {
+            return top ? QPointF(w * x, h * y) : QPointF(w * (1 - x), h * (1 - y));
+        };
+        QPainterPath path;
+        path.moveTo(point(0, 0));
+        path.lineTo(point(0.68, 0));
+        path.cubicTo(point(0.45, 0.02), point(0.27, 0.31), point(0, 0.35));
+        path.closeSubpath();
+        QColor tint(accent);
+        tint.setAlpha(67);
+        QColor transparent(accent);
+        transparent.setAlpha(0);
+        QLinearGradient sweep(point(0.08, 0.05), point(0.48, 0.3));
+        sweep.setColorAt(0, tint);
+        sweep.setColorAt(1, transparent);
+        painter.fillPath(path, sweep);
+    };
+    band(true);
+    band(false);
+    if (m_dropActive) {
+        painter.setPen(QPen(accent, 2, Qt::DashLine));
+        painter.drawRoundedRect(area.adjusted(6, 6, -6, -6), 10, 10);
     }
-
-    return event->ignore();
-}
-
-void KisWelcomePageWidget::dropEvent(QDropEvent *event)
-{
-    showDropAreaIndicator(false);
-
-    if (event->mimeData()->hasUrls() && !event->mimeData()->urls().empty()) {
-        Q_FOREACH (const QUrl &url, event->mimeData()->urls()) {
-            if (url.toLocalFile().endsWith(".bundle", Qt::CaseInsensitive)) {
-                bool r = m_mainWindow->installBundle(url.toLocalFile());
-                if (!r) {
-                    qWarning() << "Could not install bundle" << url.toLocalFile();
-                }
-            } else if (!url.isLocalFile()) {
-                QScopedPointer<QTemporaryFile> tmp(new QTemporaryFile());
-                tmp->setFileName(url.fileName());
-
-                KisRemoteFileFetcher fetcher;
-
-                if (!fetcher.fetchFile(url, tmp.data())) {
-                    qWarning() << "Fetching" << url << "failed";
-                    continue;
-                }
-                const auto localUrl = QUrl::fromLocalFile(tmp->fileName());
-
-                m_mainWindow->openDocument(localUrl.toLocalFile(), KisMainWindow::None);
-            } else {
-                m_mainWindow->openDocument(url.toLocalFile(), KisMainWindow::None);
-            }
-        }
-    }
-}
-
-void KisWelcomePageWidget::dragMoveEvent(QDragMoveEvent *event)
-{
-    m_mainWindow->dragMoveEvent(event);
-
-    if (event->mimeData()->hasUrls() ||
-        event->mimeData()->hasFormat("application/x-krita-node-internal-pointer") ||
-        event->mimeData()->hasFormat("application/x-qt-image")) {
-        return event->accept();
-    }
-
-    return event->ignore();
-}
-
-void KisWelcomePageWidget::dragLeaveEvent(QDragLeaveEvent */*event*/)
-{
-    showDropAreaIndicator(false);
-    m_mainWindow->dragLeave();
 }
 
 void KisWelcomePageWidget::changeEvent(QEvent *event)
 {
-    if (event->type() == QEvent::FontChange) {
-        labelSupportText->setFont(largerFont());
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange) {
+        slotUpdateThemeColors();
     }
 }
 
 bool KisWelcomePageWidget::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == recentDocumentsListView && event->type() == QEvent::Leave) {
-        recentDocumentsListView->clearSelection();
-    }else if (watched == recentDocumentsListView && event->type() == QEvent::Resize) {
-        recentFilesResized();
+    if (watched == m_recentFiles->viewport() && event->type() == QEvent::Wheel) {
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        const auto pixels = wheel->pixelDelta();
+        const auto angle = wheel->angleDelta();
+        const int delta = !pixels.isNull() ? (pixels.x() ? pixels.x() : pixels.y())
+                                         : (angle.x() ? angle.x() : angle.y());
+        auto *bar = m_recentFiles->horizontalScrollBar();
+        if (delta && bar->maximum() > bar->minimum()) {
+            bar->setValue(bar->value() - delta);
+            return true;
+        }
     }
     return QWidget::eventFilter(watched, event);
 }
 
-void KisWelcomePageWidget::setupNewsLangSelection(QMenu *newsOptionsMenu)
+void KisWelcomePageWidget::showDropAreaIndicator(bool show)
 {
-    QVector<KisWebsiteLanguages::Lang> newsLangs = KisWebsiteLanguages::getKritaOrgLanguages();
-    static const QString newsLangConfigName = QStringLiteral("FetchNewsLanguages");
+    m_dropActive = show;
+    update();
+}
 
-    QSharedPointer<QSet<QString>> enabledNewsLangs = QSharedPointer<QSet<QString>>::create();
-    {
-        // Initialize with the config.
-        KisConfig cfg(true);
-        auto languagesList = cfg.readList<QString>(newsLangConfigName);
-        *enabledNewsLangs = QSet(languagesList.begin(), languagesList.end());
+void KisWelcomePageWidget::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (event->mimeData()->hasUrls()) {
+        showDropAreaIndicator(true);
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
     }
+}
 
-    // If no languages are selected in the config, use the automatic selection.
-    if (enabledNewsLangs->isEmpty()) {
-        enabledNewsLangs->insert(KisWebsiteLanguages::getAutoNewsLang());
+void KisWelcomePageWidget::dragMoveEvent(QDragMoveEvent *event)
+{
+    if (m_mainWindow) {
+        m_mainWindow->dragMoveEvent(event);
     }
+    if (event->mimeData()->hasUrls()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
 
-    for (const auto &lang : newsLangs) {
-        QAction *langItem = newsOptionsMenu->addAction(lang.name);
-        langItem->setCheckable(true);
+void KisWelcomePageWidget::dragLeaveEvent(QDragLeaveEvent *)
+{
+    showDropAreaIndicator(false);
+    if (m_mainWindow) {
+        m_mainWindow->dragLeave();
+    }
+}
 
-        const QString code = lang.siteCode;
-        connect(langItem, &QAction::toggled, newsWidget, [=](bool checked) {
-            newsWidget->toggleNewsLanguage(code, checked);
-        });
-
-        // Set the initial checked state.
-        if (enabledNewsLangs->contains(code)) {
-            langItem->setChecked(true);
-        }
-
-        // Connect this lambda after setting the initial checked state because
-        // we don't want to overwrite the config when doing the initial setup.
-        connect(langItem, &QAction::toggled, qApp, [=](bool checked) {
-            KisConfig cfg(false);
-            // It is safe to modify `enabledNewsLangs` here, because the slots
-            // are called synchronously on the UI thread so there is no need
-            // for explicit synchronization.
-            if (checked) {
-                enabledNewsLangs->insert(QString(code));
-            } else {
-                enabledNewsLangs->remove(QString(code));
+void KisWelcomePageWidget::dropEvent(QDropEvent *event)
+{
+    showDropAreaIndicator(false);
+    if (!m_mainWindow || !event->mimeData()->hasUrls()) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (url.toLocalFile().endsWith(QStringLiteral(".bundle"), Qt::CaseInsensitive)) {
+            if (!m_mainWindow->installBundle(url.toLocalFile())) {
+                qWarning() << "Could not install bundle" << url.toLocalFile();
             }
-            cfg.writeList(newsLangConfigName, enabledNewsLangs->values());
-        });
-    }
-}
-
-void KisWelcomePageWidget::showDevVersionHighlight()
-{
-    // Experimental status remains visible in About and the version metadata.
-    devBuildIcon->hide();
-    devBuildLabel->hide();
-}
-
-void KisWelcomePageWidget::updateShortcutLink(QToolButton *button, QLabel *label, QAction *action)
-{
-    if (action) {
-        QString shortcutText = action->shortcut().toString(QKeySequence::NativeText);
-        if (shortcutText.isEmpty()) {
-            label->setText(QString());
+        } else if (url.isLocalFile()) {
+            m_mainWindow->openDocument(url.toLocalFile(), KisMainWindow::None);
         } else {
-            label->setText(QStringLiteral("(%1)").arg(shortcutText));
+            // Preserve the original direct user-initiated URL drop. On startup,
+            // the page itself never requests remote content.
+            QTemporaryFile local;
+            local.setFileName(url.fileName());
+            KisRemoteFileFetcher fetcher;
+            if (fetcher.fetchFile(url, &local)) {
+                m_mainWindow->openDocument(local.fileName(), KisMainWindow::None);
+            }
         }
-        button->show();
-        label->show();
-    } else {
-        button->hide();
-        label->hide();
     }
-}
-
-void KisWelcomePageWidget::recentDocumentClicked(QModelIndex index)
-{
-    QString fileUrl = index.data(Qt::ToolTipRole).toString();
-    m_mainWindow->openDocument(fileUrl, KisMainWindow::None );
-}
-
-void KisWelcomePageWidget::slotRecentDocContextMenuRequest(const QPoint &pos)
-{
-    QMenu contextMenu;
-    QModelIndex index = recentDocumentsListView->indexAt(pos);
-    QAction *actionForget = 0;
-    if (index.isValid()) {
-        actionForget = new QAction(i18n("Forget \"%1\"", index.data(Qt::DisplayRole).toString()), &contextMenu);
-        contextMenu.addAction(actionForget);
-    }
-    QAction *triggered = contextMenu.exec(recentDocumentsListView->mapToGlobal(pos));
-
-    if (index.isValid() && triggered == actionForget) {
-        m_mainWindow->removeRecentFile(index.data(Qt::ToolTipRole).toString());
-    }
-}
-
-bool KisWelcomePageWidget::isDevelopmentBuild()
-{
-    return KritaVersionWrapper::isDevelopersBuild();
-}
-
-void KisWelcomePageWidget::slotNewFileClicked()
-{
-    m_mainWindow->slotFileNew();
-}
-
-void KisWelcomePageWidget::slotOpenFileClicked()
-{
-    m_mainWindow->slotFileOpen();
-}
-
-void KisWelcomePageWidget::slotPaste()
-{
-    if (!this->isVisible())
-        return;
-
-    // Don't do anything if there's no image in the clipboard
-    if (!KisClipboard::instance()->hasImage())
-        return;
-
-    KisDlgCreateNewDocument *dlg = new KisDlgCreateNewDocument(this);
-
-    dlg->SelectPage(KisDlgCreateNewDocument::Page::CreateFromClipboard);
-    dlg->exec();
-    dlg->deleteLater();
-}
-
-void KisWelcomePageWidget::slotRecentFilesModelIsUpToDate()
-{
-    KisRecentDocumentsModelWrapper *recentFilesModel = KisRecentDocumentsModelWrapper::instance();
-    const bool modelIsEmpty = recentFilesModel->model().rowCount() == 0;
-
-    if (modelIsEmpty) {
-        recentDocsStackedWidget->setCurrentWidget(labelNoRecentDocs);
-    } else {
-        recentDocsStackedWidget->setCurrentWidget(recentDocumentsListView);
-    }
-    clearRecentFilesLink->setVisible(!modelIsEmpty);
-}
-
-void KisWelcomePageWidget::slotSetNewsEnabled(bool newsEnabled)
-{
-    enableNewsBox->setChecked(newsEnabled);
-    m_enableNewsAction->setChecked(newsEnabled);
-    KisConfig(false).setNewsCheckEnabled(newsEnabled);
-}
-
-void KisWelcomePageWidget::slotCheckNews()
-{
-    checkNowButton->setEnabled(false);
-    noNewsWidget->hide();
-    newsWidget->show();
-    newsWidget->toggleNews(true);
-#ifdef ENABLE_UPDATERS
-    if (m_versionUpdater) {
-        m_versionUpdater->checkForUpdate();
-        updateVersionUpdaterFrame();
-    }
-#endif
-}
-
-#ifdef ENABLE_UPDATERS
-void KisWelcomePageWidget::slotRunVersionUpdate()
-{
-	if (!m_versionUpdater.isNull()) {
-		m_versionUpdater->doUpdate();
-	}
-}
-
-void KisWelcomePageWidget::slotSetUpdateStatus(KisUpdaterStatus updateStatus)
-{
-    m_updaterStatus = updateStatus;
-    updateVersionUpdaterFrame();
-}
-
-void KisWelcomePageWidget::slotShowUpdaterErrorDetails()
-{
-    QMessageBox::warning(qApp->activeWindow(), i18nc("@title:window", "Krita"), m_updaterStatus.updaterOutput());
-}
-
-void KisWelcomePageWidget::updateVersionUpdaterFrame()
-{
-    updaterFrame->setVisible(false);
-    versionNotificationLabel->setVisible(false);
-    versionNotificationLabel->setEnabled(false);
-    updateWidget->setVisible(false);
-    bnVersionUpdate->setVisible(false);
-    bnErrorDetails->setVisible(false);
-
-    if (m_versionUpdater.isNull()) {
-        return;
-    }
-
-    QString versionLabelText;
-
-    if (m_updaterStatus.status() == UpdaterStatus::StatusID::UPDATE_AVAILABLE) {
-        updaterFrame->setVisible(true);
-        updaterFrame->setEnabled(true);
-        versionLabelText = i18n("New version of Krita is available.");
-        versionNotificationLabel->setEnabled(true);
-        versionNotificationLabel->setVisible(true);
-        updateIcon->setIcon(KisIconUtils::loadIcon("update-medium"));
-
-        if (m_versionUpdater->hasUpdateCapability()) {
-            bnVersionUpdate->setVisible(true);
-            updateWidget->setVisible(true);
-        } else {
-            // build URL for label
-            QString downloadLink = QString(" <a style=\"color: %1; text-decoration: underline\" href=\"%2?%3\">Download Krita %4</a>")
-                    .arg(blendedColor.name())
-                    .arg(m_updaterStatus.downloadLink())
-                    .arg(analyticsString + "version-update")
-                    .arg(m_updaterStatus.availableVersion());
-
-            versionLabelText.append(downloadLink);
-        }
-
-    } else if (
-               (m_updaterStatus.status() == UpdaterStatus::StatusID::UPTODATE)
-               || (m_updaterStatus.status() == UpdaterStatus::StatusID::CHECK_ERROR)
-               || (m_updaterStatus.status() == UpdaterStatus::StatusID::IN_PROGRESS)
-               ){
-        // no notifications, if uptodate
-        // also, stay silent on check error - we do not want to generate lots of user support issues
-        // because of failing wifis and proxies over the world
-        updaterFrame->setVisible(false);
-
-    } else if (m_updaterStatus.status() == UpdaterStatus::StatusID::UPDATE_ERROR) {
-        updaterFrame->setVisible(true);
-        versionLabelText = i18n("An error occurred during the update");
-        versionNotificationLabel->setVisible(true);
-        bnErrorDetails->setVisible(true);
-        updateWidget->setVisible(true);
-        updateIcon->setIcon(KisIconUtils::loadIcon("warning"));
-    } else if (m_updaterStatus.status() == UpdaterStatus::StatusID::RESTART_REQUIRED) {
-        updaterFrame->setVisible(true);
-        versionLabelText = QString("<b>%1</b> %2").arg(i18n("Restart is required.")).arg(m_updaterStatus.details());
-        versionNotificationLabel->setVisible(true);
-        updateIcon->setIcon(KisIconUtils::loadIcon("view-refresh"));
-    }
-
-    versionNotificationLabel->setText(versionLabelText);
-    if (!blendedStyle.isNull()) {
-        versionNotificationLabel->setStyleSheet(blendedStyle);
-    }
-}
-#endif
-
-#ifdef Q_OS_ANDROID
-void KisWelcomePageWidget::initDonations()
-{
-    KisAndroidDonations *androidDonations = KisAndroidDonations::instance();
-    if (!androidDonations) {
-        qWarning("KisWelcomePage::initDonations: androidDonations is null");
-        return;
-    }
-
-    // Pick a random banner. Note that the second number is *exclusive*.
-    int bannerIndex = QRandomGenerator::global()->bounded(1, 5);
-
-    // Banners have space where we can place text, but this varies by banner.
-    // These are the relative locations where that space is.
-    qreal ry = 0.02; // Vertical offset, always the same.
-    qreal rh = 1.0 - ry * 2.0; // Height, dito.
-    qreal rwpad = 0.02; // Horizontal padding.
-    qreal rx, rw; // Horizontal offset and width, vary by banner.
-    switch (bannerIndex) {
-    case 1: // Kiki winking on the left.
-    case 3: // Stargazers on the left.
-        rx = 0.4;
-        rw = 1.0 - rx - rwpad;
-        break;
-    case 2: // Cat holding brush in its mouth on the right.
-    case 4: // Person holding digital palette on the right.
-        rx = rwpad;
-        rw = 0.6 - rx;
-        break;
-    default: // Shouldn't happen, punt to using the entire width minus padding.
-        qWarning("Unhandled banner index %d", bannerIndex);
-        rx = rwpad;
-        rw = 1.0 - rwpad * 2.0;
-        break;
-    }
-
-    QString welcomeBannerPath =
-        QStandardPaths::locate(QStandardPaths::AppDataLocation,
-                               QStringLiteral("share/krita/donation/welcomebanner%1.jpg").arg(bannerIndex));
-    QPixmap welcomeBannerPixmap(welcomeBannerPath);
-
-    if (welcomeBannerPixmap.isNull()) {
-        qWarning("KisWelcomePage::initDonations: failed to load welcome banner from '%s'",
-                 qUtf8Printable(welcomeBannerPath));
-        // Leave the button alone, it will just say "Support Krita!"
-    } else {
-        QVector<QString> headlines = {
-            i18n("Become a Supporter!"),
-            i18n("Support Krita!"),
-        };
-        QVector<QString> subtitles = {
-            i18n("Supporters get brush packs and more."),
-            i18n("Contributions keep development going."),
-        };
-        QString headline = headlines[QRandomGenerator::global()->bounded(headlines.size())];
-        QString subtitle = subtitles[QRandomGenerator::global()->bounded(subtitles.size())];
-
-        // We want some text on the banner, which unfortunately requires some
-        // manual layout. We're going to write a top line in a larger font and
-        // a bottom line in a smaller font. They're going to be separated by a
-        // few pixels, centered horizontally and fit into predefined bounds on
-        // the banner depending on which image we're using. The text will be
-        // white with a black outline, so we'll use QPainterPath. Math time.
-        QPainter painter(&welcomeBannerPixmap);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setRenderHint(QPainter::TextAntialiasing);
-
-        QPen pen(Qt::black, 12.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        QBrush brush(Qt::white);
-
-        qreal verticalSeparation = 40.0;
-
-        // Top line, the heading.
-        QFont currentFont = font();
-        currentFont.setPointSize(100);
-        currentFont.setBold(false);
-        QPainterPath topPath;
-        topPath.addText(0, 0, currentFont, headline);
-        QRectF topBounds = topPath.boundingRect();
-
-        // Bottom line, smaller text for more words.
-        currentFont.setPointSize(60);
-        currentFont.setBold(true);
-        QPainterPath bottomPath;
-        bottomPath.addText(0, 0, currentFont, subtitle);
-        QRectF bottomBounds = bottomPath.boundingRect();
-
-        // Stick those two lines into a combined path, horizontally centered,
-        // separated a bit so that the text doesn't get glued together.
-        qreal maxWidth = qMax(topBounds.width(), bottomBounds.width());
-        qreal topOffsetX = (maxWidth - topBounds.width()) / 2.0;
-        qreal bottomOffsetX = (maxWidth - bottomBounds.width()) / 2.0;
-
-        QTransform topTransform;
-        topTransform.translate(topOffsetX - topBounds.left(), -topBounds.top());
-        topPath = topTransform.map(topPath);
-        topPath.setFillRule(Qt::WindingFill);
-
-        QTransform bottomTransform;
-        bottomTransform.translate(bottomOffsetX - bottomBounds.left(),
-                                  topBounds.height() + verticalSeparation - bottomBounds.top());
-        bottomPath = bottomTransform.map(bottomPath);
-        bottomPath.setFillRule(Qt::WindingFill);
-
-        QPainterPath combinedPath;
-        combinedPath.addPath(topPath);
-        combinedPath.addPath(bottomPath);
-
-        // Determine the rectangle on the banner that we want to fit the text
-        // into. Taking a detour through the paint device just in case high-DPI
-        // scaling messes with the dimensions somehow.
-        qreal w = painter.device()->width();
-        qreal h = painter.device()->height();
-        QRect rect(w * rx, h * ry, w * rw, h * rh);
-
-        QRectF combinedBounds = combinedPath.boundingRect();
-        qreal scaleX = rect.width() / combinedBounds.width();
-        qreal scaleY = rect.height() / combinedBounds.height();
-        qreal scale = qMin(scaleX, scaleY);
-        qreal combinedOffsetX = (rect.width() - (combinedBounds.width() * scale)) / 2.0;
-        qreal combinedOffsetY = (rect.height() - (combinedBounds.height() * scale)) / 2.0;
-
-        QTransform combinedTransform;
-        combinedTransform.translate(rect.left() + combinedOffsetX, rect.top() + combinedOffsetY);
-        combinedTransform.scale(scale, scale);
-        combinedTransform.translate(-combinedBounds.left(), -combinedBounds.top());
-        combinedPath = combinedTransform.map(combinedPath);
-        combinedPath.setFillRule(Qt::WindingFill);
-
-        // And finally, draw the text onto the banner. First stroking the
-        // outside, then filling the inside, otherwise there's weird effects
-        // with strokes inside of letters overlapping with the fill.
-        painter.setPen(pen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(combinedPath);
-
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(brush);
-        painter.drawPath(combinedPath);
-
-        QSize welcomeBannerSize = welcomeBannerPixmap.size().scaled(500, 100, Qt::KeepAspectRatio);
-        bnAndroidSupport->setFlat(false);
-        bnAndroidSupport->setText(QString());
-        bnAndroidSupport->setContentsMargins(0, 0, 0, 0);
-        bnAndroidSupport->setIcon(QIcon(welcomeBannerPixmap));
-        bnAndroidSupport->setIconSize(welcomeBannerSize);
-        bnAndroidSupport->setFixedSize(welcomeBannerSize);
-    }
-
-    connect(bnAndroidSupport, &QPushButton::clicked, androidDonations, &KisAndroidDonations::slotStartDonationFlow);
-    connect(bnAndroidSupporterManage,
-            &QPushButton::clicked,
-            androidDonations,
-            &KisAndroidDonations::sigShowDonationManagementDialogRequested);
-
-    QString badgePath = QStandardPaths::locate(QStandardPaths::AppDataLocation, "share/krita/donation/banner.png");
-    QPixmap badgePixmap(badgePath);
-    if (badgePixmap.isNull()) {
-        qWarning("KisWelcomePage::initDonations: failed to load badge from '%s'", qUtf8Printable(badgePath));
-    } else {
-        supporterBadge->setPixmap(badgePixmap);
-    }
-
-    connect(androidDonations, SIGNAL(sigStateChanged()), this, SLOT(slotUpdateDonationState()));
-    slotUpdateDonationState();
-}
-
-void KisWelcomePageWidget::slotUpdateDonationState()
-{
-    bool badgeVisible = false;
-    QWidget *pageVisible = pgSupportMessage;
-
-    KisAndroidDonations *androidDonations = KisAndroidDonations::instance();
-    if (androidDonations) {
-        badgeVisible = androidDonations->shouldShowSupporterBadge();
-        switch (androidDonations->state()) {
-        case KisAndroidDonations::State::Supporter:
-            pageVisible = pgAndroidSupporter;
-            break;
-        case KisAndroidDonations::State::NoSupport:
-            pageVisible = nullptr;
-            break;
-        default:
-            break;
-        }
-    } else {
-        qWarning("KisWelcomePageWidget::slotUpdateDonationState: android donations is null");
-    }
-
-    if(pageVisible) {
-        stkSupport->setCurrentWidget(pageVisible);
-        wdgAndroidSupportBanner->hide();
-        stkSupport->show();
-    } else {
-        stkSupport->hide();
-        wdgAndroidSupportBanner->show();
-    }
-
-    supporterBadge->setVisible(badgeVisible);
-}
-#endif
-
-QFont KisWelcomePageWidget::largerFont()
-{
-    QFont larger = font();
-    // Font size may be in pixels (on Android) or points (everywhere else.)
-    qreal ratio = 1.1;
-    if (larger.pixelSize() == -1) {
-        larger.setPointSizeF(larger.pointSizeF() * ratio);
-    } else {
-        larger.setPixelSize(qRound(larger.pixelSize() * ratio));
-    }
-    return larger;
-}
-
-void KisWelcomePageWidget::recentFilesResized()
-{
-    int spacing = 8;
-    int iconDefaultWidth = KisRecentDocumentsModelWrapper::DEFAULT_ICON_SIZE_LENGTH + spacing;
-    int scrollWidth = qApp->style()->pixelMetric(QStyle::PM_SliderThickness);
-    int availableWidth = recentDocumentsListView->width() - scrollWidth - 2;
-
-    int iconsPerRow = qMax(1, int(availableWidth / iconDefaultWidth));
-    int iconWidth = floor(availableWidth / iconsPerRow) - spacing;
-
-    recentDocumentsListView->setIconSize(QSize(iconWidth, iconWidth));
-}
-
-void KisWelcomePageWidget::newsStateChanged(bool hasNews)
-{
-    btnDismisAll->setVisible(hasNews);
-    notifyIcon->setVisible(hasNews);
-
-
-    //colapse or expand notifyIcon and btnDismisAll
-
-    QSizePolicy sizePolicy = notifyIcon->sizePolicy();
-    if (hasNews) {
-        sizePolicy.setHorizontalPolicy(QSizePolicy::Preferred);
-    } else {
-        sizePolicy.setHorizontalPolicy(QSizePolicy::Ignored);
-    }
-    notifyIcon->setSizePolicy(sizePolicy);
-
-    //notifyIcon and btnDismisAll should both have the same size policy
-    btnDismisAll->setSizePolicy(sizePolicy);
 }

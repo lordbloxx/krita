@@ -536,7 +536,11 @@ GeneralTab::GeneralTab(QWidget *_parent, const char *_name)
 
     m_splashScreenImage = cfg.splashScreenImage();
     slotUpdateCurrentSplashScreenTitle();
+#ifdef Q_OS_ANDROID
     connect(m_btnChangeSplash, &QPushButton::clicked, this, &GeneralTab::slotChangeSplashScreen);
+#else
+    m_btnChangeSplash->hide(); // Desktop uses the fixed KritaEX startup icon.
+#endif
 
     m_undoStackSize->setValue(cfg.undoStackLimit());
     chkCumulativeUndo->setChecked(cfg.useCumulativeUndoRedo());

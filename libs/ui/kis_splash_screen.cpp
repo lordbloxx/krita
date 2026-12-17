@@ -7,40 +7,22 @@
 #include "kis_splash_screen.h"
 
 #include <QApplication>
-#include <QScreen>
-#include <QGraphicsDropShadowEffect>
-#include <QPixmap>
+#include <QEasingCurve>
 #include <QPainter>
-#include <QCheckBox>
-#include <kis_debug.h>
-#include <QFile>
+#include <QScreen>
+#include <QVariantAnimation>
 #include <QWindow>
-#include <QFont>
-#include <QIcon>
-#include <QVBoxLayout>
-#include <QLabel>
-
-#include <KisPart.h>
-#include <KisApplication.h>
-
-#include <kis_icon.h>
-#include <kis_config.h>
 
 #include <klocalizedstring.h>
-
 #ifdef Q_OS_ANDROID
 #include <KisAndroidDonations.h>
+#include <kis_config.h>
 #endif
 
-static void addDropShadow(QWidget *widget)
+namespace
 {
-    QGraphicsDropShadowEffect *effect = new QGraphicsDropShadowEffect(widget);
-    effect->setBlurRadius(4);
-    effect->setOffset(0.5);
-    effect->setColor(QColor(0, 0, 0, 255));
-    widget->setGraphicsEffect(effect);
+const QString exLogo = QStringLiteral(":/krita-ex-logo.png");
 }
-
 QString KisSplashScreen::Source::description() const
 {
     QString text = title;
@@ -64,172 +46,94 @@ QString KisSplashScreen::Source::artistCredit() const
     }
 }
 
-KisSplashScreen::KisSplashScreen(int height, QWidget *parent, Qt::WindowFlags f)
-    : QWidget(parent, f)
-      , m_versionHtml(qApp->applicationVersion().toHtmlEscaped())
+KisSplashScreen::KisSplashScreen(int height, QWidget *parent, Qt::WindowFlags flags)
+    : QWidget(parent, flags)
+    , m_logo(exLogo)
 {
-    setWindowTitle(qApp->applicationDisplayName());
-#ifndef Q_OS_MACOS
-    setWindowIcon(qApp->windowIcon());
-#endif
-
-    setLayout(new QVBoxLayout());
-    layout()->setContentsMargins(QMargins());
-    m_lblSplash = new QLabel();
-    m_lblSplash->setFrameShape(QFrame::NoFrame);
-    layout()->addWidget(m_lblSplash);
-
-    m_loadingTextLabel = new QLabel(m_lblSplash);
-    m_loadingTextLabel->setTextFormat(Qt::RichText);
-    m_loadingTextLabel->setStyleSheet(QStringLiteral("QLabel { color: #fff; background-color: transparent; }"));
-    m_loadingTextLabel->setAlignment(Qt::AlignRight | Qt::AlignTop);
-    addDropShadow(m_loadingTextLabel);
-
-    m_brandingLabel = new QLabel(m_lblSplash);
-    m_bannerLabel = new QLabel(qApp->applicationDisplayName(), m_lblSplash);
-    m_bannerLabel->setStyleSheet(QStringLiteral("QLabel { color: #fff; background-color: transparent; font-weight: bold; }"));
-    m_bannerLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    addDropShadow(m_bannerLabel);
-
-    m_artCreditsLabel = new QLabel(m_lblSplash);
-    m_artCreditsLabel->setTextFormat(Qt::PlainText);
-    m_artCreditsLabel->setStyleSheet(QStringLiteral("QLabel { color: #fff; background-color: transparent; font: 10pt; }"));
-    m_artCreditsLabel->setAlignment(Qt::AlignRight | Qt::AlignBottom);
-    addDropShadow(m_artCreditsLabel);
-
-    updateSplashImage(height);
-    setLoadingText(QString()); // the version string is set here too
-
-    connect(&m_timer, SIGNAL(timeout()), SLOT(raise()));
-
-    m_timer.setSingleShot(true);
-    m_timer.start(10);
+    setWindowTitle(QStringLiteral("KritaEX")); // window manager metadata, not painted
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setWindowFlag(Qt::WindowTransparentForInput);
+    const int shortSide = qBound(160, height * 3 / 5, 360);
+    setFixedSize(shortSide * 4 / 3, shortSide);
+    m_animationTick.setInterval(16);
+    connect(&m_animationTick, &QTimer::timeout, this, [this] {
+        if (!isVisible() || m_animationClock.elapsed() >= 180) {
+            m_animationTick.stop();
+        }
+        update();
+    });
 }
 
-void KisSplashScreen::updateSplashImage(const int height)
+void KisSplashScreen::paintEvent(QPaintEvent *)
 {
-    const int bannerHeight = height * 0.16875;
-    const int marginTop = height * 0.05;
-    const int marginRight = height * 0.1;
+    QPainter painter(this);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const QRectF area(rect());
+    QLinearGradient background(area.topLeft(), area.bottomRight());
+    background.setColorAt(0, QColor(34, 10, 12));
+    background.setColorAt(0.57, QColor(22, 10, 12));
+    background.setColorAt(1, QColor(50, 9, 14));
+    painter.fillRect(area, background);
+    QRadialGradient glow(area.center(), height() * 0.49);
+    glow.setColorAt(0, QColor(195, 17, 22, 96));
+    glow.setColorAt(1, QColor(195, 17, 22, 0));
+    painter.fillRect(area, glow);
 
-    Source source = getCurrentSource();
-    QPixmap img(source.resourcePath);
-
-    if (img.isNull() || img.height() == 0) return;
-
-    // Preserve aspect ratio of splash.
-    const int width = height * img.width() / img.height();
-
-    setFixedSize(width, height);
-    m_lblSplash->setFixedSize(width, height);
-
-    // Let scaledContents downscale to the fixedSize
-    m_lblSplash->setScaledContents(true);
-    m_lblSplash->setPixmap(img);
-
-    // Align banner to top-left with margin.
-    m_bannerLabel->setFixedHeight(bannerHeight);
-    QFont bannerFont = m_bannerLabel->font();
-    bannerFont.setPixelSize(qMax(12, bannerHeight / 2));
-    bannerFont.setBold(true);
-    m_bannerLabel->setFont(bannerFont);
-    m_bannerLabel->setFixedWidth(m_bannerLabel->sizeHint().width());
-    m_bannerLabel->move(width - m_bannerLabel->width() - marginRight, marginTop);
-
-    // Place logo to the left of banner.
-    m_brandingLabel->setFixedSize(bannerHeight, bannerHeight);
-    m_brandingLabel->setPixmap(qApp->windowIcon().pixmap(bannerHeight, bannerHeight));
-    m_brandingLabel->move(m_bannerLabel->x() - m_brandingLabel->width(), marginTop);
-
-    // Place loading text immediately below.
-    m_loadingTextLabel->move(marginRight, m_brandingLabel->geometry().bottom());
-    m_loadingTextLabel->setFixedWidth(m_bannerLabel->geometry().right() - marginRight);
-
-    // Place credits text on bottom right with similar margins.
-    m_artCreditsLabel->setText(source.artistCredit());
-    m_artCreditsLabel->setFixedWidth(m_loadingTextLabel->width());
-    m_artCreditsLabel->setFixedHeight(20);
-    m_artCreditsLabel->move(m_loadingTextLabel->x(), height - marginTop - m_artCreditsLabel->height());
-}
-
-void KisSplashScreen::setLoadingText(QString text)
-{
-    int larger = 12;
-    int notAsLarge = larger - 1;
-    QString htmlText = QStringLiteral("<span style='font: %3pt;'><span style='font: bold %4pt;'>%1</span><br><i>%2</i></span>")
-            .arg(m_versionHtml, text.toHtmlEscaped(), QString::number(notAsLarge), QString::number(larger));
-    m_loadingTextLabel->setText(htmlText);
+    const qreal elapsed = m_animationClock.isValid() ? m_animationClock.elapsed() : 180;
+    const qreal intro = QEasingCurve(QEasingCurve::OutCubic).valueForProgress(qMin(qreal(1), elapsed / 180));
+    const qreal scale = 0.93 + 0.07 * intro + 0.09 * m_exitProgress;
+    const qreal side = height() * 0.65 * scale;
+    QRectF target(0, 0, side, side);
+    target.moveCenter(area.center());
+    // A small floor makes the logo visible even on systems that complete
+    // startup before the first animation tick is serviced.
+    painter.setOpacity((0.22 + 0.78 * intro) * (1 - m_exitProgress));
+    painter.drawPixmap(target, m_logo, m_logo.rect());
 }
 
 KisSplashScreen::Source KisSplashScreen::getCurrentSource()
 {
+#ifdef Q_OS_ANDROID
     return getAvailableSource(KisConfig(true).splashScreenImage());
+#else
+    return getAvailableSource(QString());
+#endif
 }
 
 KisSplashScreen::Source KisSplashScreen::getAvailableSource(const QString &key)
 {
-    QVector<Source> sources = getSources();
-    for (const Source &source : sources) {
+    const auto sources = getSources();
+    for (const auto &source : sources) {
         if (source.isAvailable && source.key == key) {
             return source;
         }
     }
-    return sources[0];
+    return sources.first();
 }
 
 bool KisSplashScreen::canChooseSplashScreen()
 {
-    // The "professional" splash screen is available on purchased versions of
-    // Krita, since professionals can pay for their tools. On Android, we'll
-    // err on the side of allowing changing the splash screen unless we have
-    // evidence to the contrary, otherwise a bad internet connection could
-    // show the user the wrong splash screen. KisAndroidDonations will reset
-    // the splash screen setting if it sees the user is not a supporter.
 #ifdef Q_OS_ANDROID
     KisAndroidDonations *donations = KisAndroidDonations::instance();
     return !donations || donations->isMaybeSupporter();
 #else
-    return KisApplication::isStoreApplication();
+    return false;
 #endif
 }
 
 QVector<KisSplashScreen::Source> KisSplashScreen::getSources()
 {
-    bool canChoose = canChooseSplashScreen();
-    return {
-        // First entry is used as the default.
-        {
-            QString(),
-            i18nc("Splash screen option showing Kiki", "Mascot"),
-            defaultSplashResourcePath(),
-            i18nc("Splash artist name", "Tyson Tan"),
-            true,
-            true,
-        },
-        {
-            QStringLiteral("corpo1"),
-            i18nc("Splash screen option without Kiki", "Plain"),
-            QStringLiteral(":/splash/corpo1.jpg"),
-            // This splash screen was also created by Tyson, but they preferred
-            // to not be credited prominently for something so simple.
-            QString(),
-            canChoose,
-            false,
-        },
-    };
-}
-
-QString KisSplashScreen::defaultSplashResourcePath()
-{
-    // Loading the ginormous 4K PNG splash image increases the startup time on
-    // Android by several seconds and at the same time looks really bad when
-    // scaled down to a dinky size. Instead of overengineering this into an
-    // Enterprise Splash Screen Solution where we choose the image based on
-    // screen size or something, we'll just use a HD JPEG instead. It's fine.
 #ifdef Q_OS_ANDROID
-    return QStringLiteral(":/splash/hd.jpg");
+    // The Android store's native splash has its own lifecycle and renderer.
+    return {
+        {QString(), i18nc("Splash screen option showing Kiki", "Mascot"),
+         QStringLiteral(":/splash/hd.jpg"), i18nc("Splash artist name", "Tyson Tan"), true, true},
+        {QStringLiteral("corpo1"), i18nc("Splash screen option without Kiki", "Plain"),
+         QStringLiteral(":/splash/corpo1.jpg"), QString(), canChooseSplashScreen(), false},
+    };
 #else
-    return QStringLiteral(":/splash/0.png");
+    return {{QString(), QStringLiteral("KritaEX"), exLogo, QString(), true, true}};
 #endif
 }
 
@@ -241,29 +145,51 @@ void KisSplashScreen::repaint()
 
 void KisSplashScreen::show()
 {
-    if (!this->parentWidget()) {
-        this->winId(); // Force creation of native window
-        QWindow *windowHandle = this->windowHandle();
-        QScreen *screen = windowHandle ? windowHandle->screen() : nullptr;
-        if (windowHandle && !screen) {
-            // At least on Windows, the window may be created on a non-primary
-            // screen with a different scale factor. If we don't explicitly
-            // move it to the primary screen, the position will be scaled with
-            // the wrong factor and the splash will be offset.
-            // XXX: In theory this branch should be unreachable, but leaving
-            //      this here just in case.
-            windowHandle->setScreen(QApplication::primaryScreen());
-        }
+    if (!parentWidget()) {
+        winId(); // Position using the native window's monitor and Qt logical pixels.
+        QWindow *handle = windowHandle();
+        QScreen *screen = handle ? handle->screen() : nullptr;
         if (!screen) {
             screen = QApplication::primaryScreen();
+            if (handle && screen) {
+                handle->setScreen(screen);
+            }
         }
-        QRect r(QPoint(), size());
-        move(screen->availableGeometry().center() - r.center());
+        if (screen) {
+            move(screen->availableGeometry().center() - rect().center());
+        }
     }
-    if (isVisible()) {
-        repaint();
-    }
-    m_timer.setSingleShot(true);
-    m_timer.start(1);
+    m_animationClock.start();
+    m_animationTick.start();
     QWidget::show();
+}
+
+void KisSplashScreen::finishAndDelete()
+{
+    if (m_finishing) {
+        return;
+    }
+    m_finishing = true;
+    m_animationTick.stop();
+    if (!isVisible()) {
+        deleteLater();
+        return;
+    }
+    // Never wait for the animation: the ready main window stays responsive
+    // and receives input while the splash disappears.
+    auto *out = new QVariantAnimation(this);
+    out->setDuration(105);
+    out->setStartValue(qreal(0));
+    out->setEndValue(qreal(1));
+    out->setEasingCurve(QEasingCurve::OutCubic);
+    connect(out, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        m_exitProgress = value.toReal();
+        setWindowOpacity(1 - m_exitProgress);
+        update();
+    });
+    connect(out, &QVariantAnimation::finished, this, [this] {
+        hide();
+        deleteLater();
+    });
+    out->start();
 }
