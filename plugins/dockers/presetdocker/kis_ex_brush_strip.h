@@ -9,6 +9,10 @@
 class QLabel;
 class QListView;
 class QModelIndex;
+class QToolButton;
+class KisCanvasResourceProvider;
+class KisDoubleSliderSpinBox;
+class KoToolBase;
 class KisTagFilterResourceProxyModel;
 class KisTagModel;
 
@@ -24,13 +28,26 @@ public:
 protected:
     void showEvent(QShowEvent *event) override;
 
+private Q_SLOTS:
+    void syncCorrector();
+
 private:
     void buildStrip();
+    QWidget *buildBrushControls(QWidget *parent);
+    KisCanvasResourceProvider *brushResources() const;
+    void syncBrushControls();
+    void bindCorrectorToActiveTool();
     void syncPreset();
     void selectPreset(const QModelIndex &index);
 
     QPointer<KisCanvas2> m_canvas;
     QMetaObject::Connection m_presetConnection;
+    QMetaObject::Connection m_toolConnection;
+    QMetaObject::Connection m_correctorConnection;
+    QPointer<KoToolBase> m_correctorTool;
+    KisDoubleSliderSpinBox *m_size = nullptr;
+    KisDoubleSliderSpinBox *m_opacity = nullptr;
+    QToolButton *m_corrector = nullptr;
     QListView *m_view = nullptr;
     QLabel *m_empty = nullptr;
     KisTagFilterResourceProxyModel *m_presets = nullptr;

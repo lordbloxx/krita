@@ -9,6 +9,9 @@
 #include <simpletest.h>
 
 
+#include <QImage>
+#include <QTemporaryDir>
+
 #include <KisDocument.h>
 #include <KoDocumentInfo.h>
 #include <KoShapeContainer.h>
@@ -109,6 +112,69 @@ void KisKraSaverTest::testRoundTrip()
     QVERIFY(params);
     QTransform t = params->testingGetTransform();
     QCOMPARE(t, createTestingTransform());
+}
+
+void KisKraSaverTest::testOffstagePaintRoundTripAndPngBounds()
+{
+    const QTemporaryDir output;
+    QVERIFY(output.isValid());
+    const QString kraPath = output.filePath(QStringLiteral("offstage-paint.kra"));
+    const QString pngPath = output.filePath(QStringLiteral("stage-only.png"));
+
+    // A layer is sparse and can hold pixels outside the document's stage, including negative coordinates.
+    const QRect stage(0, 0, 32, 24);
+    const QRect crossesLeftEdge(-3, 2, 6, 3);
+    const QRect rightOfStage(47, 33, 4, 2);
+    const QRect insideStage(12, 8, 3, 3);
+    const auto *cs = KoColorSpaceRegistry::instance()->rgb8();
+    const KoColor green(Qt::green, cs);
+    const KoColor blue(Qt::blue, cs);
+    const KoColor red(Qt::red, cs);
+
+    QScopedPointer<KisDocument> document(KisPart::instance()->createDocument());
+    document->setFileBatchMode(true);
+    KisImageSP image = new KisImage(new KisSurrogateUndoStore(), stage.width(), stage.height(), cs, "offstage test");
+    document->setCurrentImage(image);
+
+    KisPaintLayerSP layer = new KisPaintLayer(image, "offstage paint", OPACITY_OPAQUE_U8);
+    image->addNode(layer, image->root());
+    layer->paintDevice()->fill(crossesLeftEdge, green);
+    layer->paintDevice()->fill(rightOfStage, blue);
+    layer->paintDevice()->fill(insideStage, red);
+    image->initialRefreshGraph();
+    image->waitForDone();
+
+    const QRect expectedPaintBounds = crossesLeftEdge.united(rightOfStage).united(insideStage);
+    QCOMPARE(image->bounds(), stage);
+    QCOMPARE(layer->paintDevice()->exactBounds(), expectedPaintBounds);
+    QVERIFY(document->exportDocumentSync(kraPath, "application/x-krita"));
+
+    QScopedPointer<KisDocument> reopened(KisPart::instance()->createDocument());
+    reopened->setFileBatchMode(true);
+    QVERIFY(reopened->loadNativeFormat(kraPath));
+    QVERIFY(reopened->image());
+    reopened->image()->initialRefreshGraph();
+    reopened->image()->waitForDone();
+    QCOMPARE(reopened->image()->bounds(), stage);
+
+    const auto reopenedLayer = TestUtil::findNode(reopened->image()->rootLayer(), "offstage paint");
+    QVERIFY(reopenedLayer && reopenedLayer->paintDevice());
+    const auto reopenedDevice = reopenedLayer->paintDevice();
+    QCOMPARE(reopenedDevice->exactBounds(), expectedPaintBounds);
+    QCOMPARE(reopenedDevice->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::green));
+    QCOMPARE(reopenedDevice->pixel(QPoint(48, 33)).toQColor(), QColor(Qt::blue));
+    QCOMPARE(reopenedDevice->pixel(QPoint(13, 9)).toQColor(), QColor(Qt::red));
+
+    // Ordinary PNG export must keep the stage dimensions and place the visible side of the crossing mark correctly.
+    QVERIFY(reopened->exportDocumentSync(pngPath, "image/png"));
+    const QImage png(pngPath);
+    QVERIFY(!png.isNull());
+    QCOMPARE(png.size(), stage.size());
+    QCOMPARE(png.pixelColor(0, 3), QColor(Qt::green));
+    QCOMPARE(png.pixelColor(13, 9), QColor(Qt::red));
+    // Export itself must not crop the editable layer.
+    QCOMPARE(reopenedDevice->exactBounds(), expectedPaintBounds);
+    QCOMPARE(reopenedDevice->pixel(QPoint(48, 33)).toQColor(), QColor(Qt::blue));
 }
 
 void KisKraSaverTest::testSaveEmpty()

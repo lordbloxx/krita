@@ -8,3 +8,7 @@ kis_add_test(
     kis_kra_saver_test.cpp
     LINK_LIBRARIES kritaui kritalibkra kritatransformmaskstubs
     )
+
+# Exercise stage boundaries without requiring the rest of the KRA saver suite.
+add_test(NAME KritaEXOffstagePaint
+         COMMAND kis_kra_saver_test testOffstagePaintRoundTripAndPngBounds)

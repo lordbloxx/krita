@@ -21,6 +21,8 @@ private Q_SLOTS:
     // XXX: Also test roundtripping of metadata
     void testRoundTrip();
 
+    void testOffstagePaintRoundTripAndPngBounds();
+
     void testSaveEmpty();
     void testRoundTripFillLayerColor();
     void testRoundTripFillLayerPattern();

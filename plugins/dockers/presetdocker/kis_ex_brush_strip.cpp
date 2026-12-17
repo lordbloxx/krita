@@ -11,22 +11,31 @@
 #include <QPainter>
 #include <QScrollBar>
 #include <QShowEvent>
+#include <QSignalBlocker>
 #include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QtMath>
 #include <klocalizedstring.h>
 
+#include <KoCanvasController.h>
 #include <KoCanvasResourceProvider.h>
+#include <KoToolBase.h>
+#include <KoToolManager.h>
 #include <KisResourceThumbnailCache.h>
 #include <KisResourceTypes.h>
 #include <KisTagFilterResourceProxyModel.h>
 #include <KisTagModel.h>
 #include <KisViewManager.h>
 #include <brushengine/kis_paintop_preset.h>
+#include <kis_canvas_resource_provider.h>
+#include <kis_image_config.h>
 #include <kis_paintop_box.h>
+#include <kis_slider_spin_box.h>
+#include <tool/kis_smoothing_options.h>
 
 namespace {
 
@@ -118,11 +127,143 @@ void KisExBrushStrip::showEvent(QShowEvent *event)
     QDockWidget::showEvent(event);
 }
 
+QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
+{
+    auto *bar = new QWidget(parent);
+    bar->setObjectName(QStringLiteral("KritaExBrushControls"));
+    auto *layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(0, 2, 0, 1);
+    layout->setSpacing(6);
+    layout->addStretch();
+
+    m_size = new KisDoubleSliderSpinBox(bar);
+    m_size->setObjectName(QStringLiteral("KritaExBrushSize"));
+    m_size->setAccessibleName(i18n("Brush size"));
+    m_size->setPrefix(i18nc("@label brush size", "Size: "));
+    m_size->setSuffix(i18n(" px"));
+    m_size->setRange(0.01, KisImageConfig(true).maxBrushSize(), 2);
+    m_size->setExponentRatio(3.0);
+    m_size->setSingleStep(1.0);
+    m_size->setBlockUpdateSignalOnDrag(false);
+    m_size->setFocusPolicy(Qt::StrongFocus);
+    m_size->setMaximumWidth(180);
+    layout->addWidget(m_size, 1);
+    connect(m_size, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double size) {
+        auto *resources = brushResources();
+        if (resources && resources->currentPreset()) {
+            resources->setSize(size);
+        }
+    });
+
+    m_opacity = new KisDoubleSliderSpinBox(bar);
+    m_opacity->setObjectName(QStringLiteral("KritaExBrushOpacity"));
+    m_opacity->setAccessibleName(i18n("Brush opacity"));
+    m_opacity->setPrefix(i18nc("@label brush opacity", "Opacity: "));
+    m_opacity->setSuffix(i18nc("@label percent unit", "%"));
+    m_opacity->setRange(0.0, 100.0, 1);
+    m_opacity->setSingleStep(5.0);
+    m_opacity->setBlockUpdateSignalOnDrag(false);
+    m_opacity->setFocusPolicy(Qt::StrongFocus);
+    m_opacity->setMaximumWidth(150);
+    layout->addWidget(m_opacity, 1);
+    connect(m_opacity, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double opacity) {
+        auto *resources = brushResources();
+        if (resources && resources->currentPreset()) {
+            resources->setOpacity(opacity / 100.0);
+        }
+    });
+
+    m_corrector = new QToolButton(bar);
+    m_corrector->setObjectName(QStringLiteral("KritaExCorrector"));
+    m_corrector->setText(i18nc("@option:check Brush smoothing", "CORRETOR"));
+    m_corrector->setToolTip(i18n("Toggle weighted smoothing for the freehand brush."));
+    m_corrector->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_corrector->setCheckable(true);
+    m_corrector->setFocusPolicy(Qt::StrongFocus);
+    layout->addWidget(m_corrector);
+    layout->addStretch();
+
+    connect(m_corrector, &QToolButton::clicked, this, [this](bool checked) {
+        bindCorrectorToActiveTool();
+        if (m_correctorTool) {
+            // KisToolBrush's existing Q_PROPERTY writer updates the same options and Tool Options checkbox.
+            m_correctorTool->setProperty("smoothingType",
+                                        int(checked ? KisSmoothingOptions::WEIGHTED_SMOOTHING
+                                                    : KisSmoothingOptions::NO_SMOOTHING));
+        }
+        syncCorrector();
+    });
+    return bar;
+}
+
+KisCanvasResourceProvider *KisExBrushStrip::brushResources() const
+{
+    const auto *canvas = m_canvas.data();
+    auto *viewManager = canvas ? canvas->viewManager() : nullptr;
+    auto *resources = viewManager && viewManager->canvasBase() == canvas ? viewManager->canvasResourceProvider() : nullptr;
+    return resources && resources->resourceManager() == canvas->resourceManager() ? resources : nullptr;
+}
+
+void KisExBrushStrip::syncBrushControls()
+{
+    if (!m_size || !m_opacity) return;
+    auto *resources = brushResources();
+    const bool hasPreset = resources && resources->currentPreset();
+    m_size->setEnabled(hasPreset);
+    m_opacity->setEnabled(hasPreset);
+    if (!hasPreset) return;
+
+    // Edits from shortcuts, the ordinary toolbar or a new preset must not feed back into the provider.
+    const QSignalBlocker sizeBlock(m_size);
+    const QSignalBlocker opacityBlock(m_opacity);
+    const qreal size = resources->size();
+    const qreal opacity = resources->opacity();
+    if (qIsFinite(size)) m_size->setValue(size);
+    if (qIsFinite(opacity)) m_opacity->setValue(opacity * 100.0);
+}
+
+void KisExBrushStrip::bindCorrectorToActiveTool()
+{
+    if (!m_corrector) return;
+
+    auto *viewManager = m_canvas ? m_canvas->viewManager() : nullptr;
+    auto *tools = viewManager ? viewManager->toolManager() : nullptr;
+    static const QString brushId = QStringLiteral("KritaShape/KisToolBrush");
+
+    KoToolBase *brush = nullptr;
+    // KoToolManager::toolById uses its current CanvasData internally; only ask for the active canvas.
+    if (tools && m_canvas->canvasController() && tools->activeCanvasController() == m_canvas->canvasController()
+        && tools->activeToolId() == brushId) {
+        brush = tools->toolById(m_canvas, brushId);
+        if (brush && brush->metaObject()->indexOfProperty("smoothingType") < 0) brush = nullptr;
+    }
+
+    if (brush != m_correctorTool.data()) {
+        disconnect(m_correctorConnection);
+        m_correctorTool = brush;
+        if (brush) {
+            // Tool implementation lives in a different plugin; use its published Qt property and notify signal.
+            m_correctorConnection = connect(brush, SIGNAL(smoothingTypeChanged()), this, SLOT(syncCorrector()));
+        }
+    }
+    syncCorrector();
+}
+
+void KisExBrushStrip::syncCorrector()
+{
+    if (!m_corrector) return;
+    const QSignalBlocker blocker(m_corrector);
+    m_corrector->setEnabled(bool(m_correctorTool));
+    m_corrector->setChecked(m_correctorTool &&
+                            m_correctorTool->property("smoothingType").toInt() == KisSmoothingOptions::WEIGHTED_SMOOTHING);
+}
+
 void KisExBrushStrip::buildStrip()
 {
     auto *container = new QWidget(this);
     auto *layout = new QVBoxLayout(container);
     layout->setSpacing(3);
+    layout->addWidget(buildBrushControls(container));
 
     m_presets = new KisTagFilterResourceProxyModel(ResourceType::PaintOpPresets, container);
     m_presets->setFilterInCurrentTag(true);
@@ -284,11 +425,14 @@ void KisExBrushStrip::buildStrip()
 
     setWidget(container);
     updateRows();
+    syncBrushControls();
+    bindCorrectorToActiveTool();
 }
 
 void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
 {
     disconnect(m_presetConnection);
+    disconnect(m_toolConnection);
     m_canvas = dynamic_cast<KisCanvas2 *>(canvas);
     auto *manager = m_canvas ? m_canvas->resourceManager() : nullptr;
     setEnabled(manager != nullptr);
@@ -296,9 +440,20 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
         m_presetConnection = connect(manager, &KoCanvasResourceProvider::canvasResourceChanged, this,
                                      [this](int key, const QVariant &) {
             if (key == KoCanvasResource::CurrentPaintOpPreset) syncPreset();
+            if (key == KoCanvasResource::CurrentPaintOpPreset || key == KoCanvasResource::Size
+                || key == KoCanvasResource::Opacity) {
+                syncBrushControls();
+            }
         });
     }
+    auto *viewManager = m_canvas ? m_canvas->viewManager() : nullptr;
+    if (viewManager && viewManager->toolManager()) {
+        m_toolConnection = connect(viewManager->toolManager(), &KoToolManager::changedTool, this,
+                                   &KisExBrushStrip::bindCorrectorToActiveTool);
+    }
     syncPreset();
+    syncBrushControls();
+    bindCorrectorToActiveTool();
 }
 
 void KisExBrushStrip::unsetCanvas()
