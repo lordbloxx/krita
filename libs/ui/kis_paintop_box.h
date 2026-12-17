@@ -140,6 +140,7 @@ private Q_SLOTS:
 
     void slotSetupDefaultPreset();
     void slotNodeChanged(const KisNodeSP node);
+    void slotToggleDedicatedEraser();
     void slotToggleEraseMode(bool checked);
     void slotSetCompositeMode(int index);
     void slotSetPaintop(const QString& paintOpId);
@@ -270,6 +271,11 @@ private:
     KisSignalAutoConnectionsStore m_presetConnections;
     QScopedPointer<KisAcyclicSignalConnector> m_optionsWidgetConnections;
     KisSignalCompressor m_optionWidgetUpdateCompressor;
+
+    void saveDedicatedEraserSize();
+    KisPaintOpPresetSP m_dedicatedEraserPreset;
+    KisPaintOpPresetSP m_brushBeforeDedicatedEraser;
+    qreal m_brushSizeBeforeDedicatedEraser {0.0};
 
     QString m_eraserName;
     QString m_defaultPresetName;

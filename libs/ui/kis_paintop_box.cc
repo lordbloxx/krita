@@ -139,6 +139,7 @@ KisPaintopBox::KisPaintopBox(KisViewManager *viewManager, QWidget *parent, const
 
 
     m_eraseAction = m_viewManager->actionManager()->createAction("erase_action");
+    m_eraseAction->setAutoRepeat(false);
     m_eraseModeButton->setDefaultAction(m_eraseAction);
 
     // toggling eraser preset
@@ -515,7 +516,7 @@ KisPaintopBox::KisPaintopBox(KisViewManager *viewManager, QWidget *parent, const
 
     connect(m_resourceProvider   , SIGNAL(sigNodeChanged(KisNodeSP))    , SLOT(slotNodeChanged(KisNodeSP)));
     connect(m_cmbCompositeOp     , SIGNAL(currentIndexChanged(int))           , SLOT(slotSetCompositeMode(int)));
-    connect(m_eraseAction          , SIGNAL(toggled(bool))                    , SLOT(slotToggleEraseMode(bool)));
+    connect(m_eraseAction          , SIGNAL(triggered())                       , SLOT(slotToggleDedicatedEraser()));
     connect(m_eraserTogglePresetAction , SIGNAL(triggered(bool))                    , SLOT(slotToggleEraserPreset(bool)));
 
     connect(m_eraserSelectPresetAction , SIGNAL(triggered())                    , SLOT(slotSelectEraserPreset()));
@@ -585,6 +586,7 @@ KisPaintopBox::KisPaintopBox(KisViewManager *viewManager, QWidget *parent, const
 
 KisPaintopBox::~KisPaintopBox()
 {
+    saveDedicatedEraserSize();
     updatePresetConfig();
 
     // Do not delete the widget, since it is global to the application, not owned by the view
@@ -659,17 +661,25 @@ void KisPaintopBox::setCurrentPaintop(const KoID& paintop)
 
 void KisPaintopBox::setCurrentPaintop(KisPaintOpPresetSP preset)
 {
-    if (preset == m_resourceProvider->currentPreset()) {
-        if (preset == m_tabletToolMap[m_currTabletToolID].preset) {
-            return;
-        }
-    }
     Q_ASSERT(preset);
+    const bool dedicatedEraser = preset == m_dedicatedEraserPreset;
+    const bool leavingDedicatedEraser = !dedicatedEraser && m_brushBeforeDedicatedEraser;
+    if (leavingDedicatedEraser) {
+        saveDedicatedEraserSize();
+        m_brushBeforeDedicatedEraser.clear();
+    }
+    if (preset == m_resourceProvider->currentPreset() &&
+        (dedicatedEraser || preset == m_tabletToolMap.value(m_currTabletToolID).preset)) {
+        return;
+    }
     const KoID& paintop = preset->paintOp();
     m_presetConnections.clear();
 
     if (m_resourceProvider->currentPreset()) {
-        m_resourceProvider->setPreviousPaintOpPreset(m_resourceProvider->currentPreset());
+        // A temporary keyboard eraser must not replace the previous painting preset.
+        if (!dedicatedEraser && !leavingDedicatedEraser) {
+            m_resourceProvider->setPreviousPaintOpPreset(m_resourceProvider->currentPreset());
+        }
 
         if (m_optionWidget) {
             m_optionWidget->hide();
@@ -718,9 +728,11 @@ void KisPaintopBox::setCurrentPaintop(KisPaintOpPresetSP preset)
 
 
     //o() << "\tsetting the new preset for" << m_currTabletToolID.uniqueID << "to" << preset->name();
-    m_paintOpPresetMap[m_resourceProvider->currentPreset()->paintOp()] = preset;
-    m_tabletToolMap[m_currTabletToolID].preset = preset;
-    m_tabletToolMap[m_currTabletToolID].paintOpID = preset->paintOp();
+    if (!dedicatedEraser) {
+        m_paintOpPresetMap[preset->paintOp()] = preset;
+        m_tabletToolMap[m_currTabletToolID].preset = preset;
+        m_tabletToolMap[m_currTabletToolID].paintOpID = preset->paintOp();
+    }
 
 
     if (m_presetsEditor->currentPaintOpId() != paintop.id()) {
@@ -853,7 +865,10 @@ void KisPaintopBox::updateCompositeOp(QString compositeOpID)
         }
 
         m_cmbCompositeOp->selectCompositeOp(KoID(compositeOpID));
-        m_eraseModeButton->setChecked(compositeOpID == COMPOSITE_ERASE || m_resourceProvider->eraserMode());
+        const bool erasing = m_brushBeforeDedicatedEraser ||
+                            compositeOpID == COMPOSITE_ERASE || m_resourceProvider->eraserMode();
+        m_eraseAction->setChecked(erasing);
+        m_eraseModeButton->setChecked(erasing);
     }
     m_currCompositeOpID = compositeOpID;
 }
@@ -1073,7 +1088,8 @@ void KisPaintopBox::slotCanvasResourceChanged(int key, const QVariant &value)
         }
 
         if (key == KoCanvasResource::EraserMode) {
-            m_eraseAction->setChecked(value.toBool());
+            m_eraseAction->setChecked(m_brushBeforeDedicatedEraser ||
+                                      m_resourceProvider->currentCompositeOp() == COMPOSITE_ERASE || value.toBool());
         }
 
         if (key == KoCanvasResource::DisablePressure) {
@@ -1134,6 +1150,64 @@ void KisPaintopBox::slotColorSpaceChanged(const KoColorSpace* colorSpace)
         compositionSpace = node->paintDevice()->compositionSourceColorSpace();
     }
     m_cmbCompositeOp->validate(compositionSpace);
+}
+
+void KisPaintopBox::saveDedicatedEraserSize()
+{
+    if (m_brushBeforeDedicatedEraser && m_dedicatedEraserPreset) {
+        // This is also called during teardown, when the canvas can be gone.
+        KisConfig(false).writeEntry(QStringLiteral("KritaEXDedicatedEraserSize"),
+                                    m_dedicatedEraserPreset->settings()->paintOpSize());
+    }
+}
+
+void KisPaintopBox::slotToggleDedicatedEraser()
+{
+    const KisPaintOpPresetSP current = m_resourceProvider->currentPreset();
+    if (m_brushBeforeDedicatedEraser) {
+        const KisPaintOpPresetSP brush = m_brushBeforeDedicatedEraser;
+        const qreal brushSize = m_brushSizeBeforeDedicatedEraser;
+        setCurrentPaintop(brush);
+        if (!qFuzzyCompare(m_resourceProvider->size(), brushSize)) {
+            m_resourceProvider->setSize(brushSize);
+        }
+        return;
+    }
+
+    if (!current || !m_viewManager->image() ||
+        m_currTabletToolID.pointer == KoInputDevice::Pointer::Eraser) {
+        // Do not take over the actual tablet eraser tip or change its saved preset.
+        const bool erasing = m_resourceProvider->currentCompositeOp() == COMPOSITE_ERASE ||
+                            m_resourceProvider->eraserMode();
+        m_eraseAction->setChecked(erasing);
+        m_eraseModeButton->setChecked(erasing);
+        return;
+    }
+
+    if (!m_dedicatedEraserPreset) {
+        findDefaultPresets();
+        auto *server = KisResourceServerProvider::instance()->paintOpPresetServer();
+        const KisPaintOpPresetSP source = server->resource("", "", m_eraserName);
+        if (!source || !source->valid() || source->settings()->paintOpCompositeOp() != COMPOSITE_ERASE) {
+            updateCompositeOp(m_resourceProvider->currentCompositeOp());
+            return; // Missing eraser resources must never fall back to painting.
+        }
+        // The live eraser settings are private to this shortcut, not to the resource
+        // picker, pen preset, or physical tablet eraser preset.
+        m_dedicatedEraserPreset = source->clone().dynamicCast<KisPaintOpPreset>();
+        m_dedicatedEraserPreset->setName(i18n("Dedicated Eraser"));
+    }
+
+    m_brushBeforeDedicatedEraser = current;
+    m_brushSizeBeforeDedicatedEraser = m_resourceProvider->size();
+    m_viewManager->toolManager()->switchToolRequested("KritaShape/KisToolBrush");
+    setCurrentPaintop(m_dedicatedEraserPreset);
+
+    const qreal size = KisConfig(true).readEntry<qreal>(QStringLiteral("KritaEXDedicatedEraserSize"),
+                                                      m_resourceProvider->size());
+    if (size > 0.0 && !qFuzzyCompare(m_resourceProvider->size(), size)) {
+        m_resourceProvider->setSize(size);
+    }
 }
 
 void KisPaintopBox::slotToggleEraseMode(bool checked)
@@ -1385,7 +1459,11 @@ void KisPaintopBox::slotSwitchToPreviousPreset()
 
 void KisPaintopBox::slotUnsetEraseMode()
 {
-    m_eraseAction->setChecked(false);
+    // Picking a color still exits the old blend-mode eraser, but does not
+    // replace the dedicated keyboard eraser preset.
+    if (!m_brushBeforeDedicatedEraser && m_resourceProvider->eraserMode()) {
+        slotToggleEraseMode(false);
+    }
 }
 
 void KisPaintopBox::slotToggleAlphaLockMode(bool checked)

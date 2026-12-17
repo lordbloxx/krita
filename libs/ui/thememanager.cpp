@@ -139,6 +139,13 @@ QColor normalizeSeed(const QColor &color)
     return QColor(color.red(), color.green(), color.blue());
 }
 
+void traceColorCommit(const char *stage)
+{
+    if (qEnvironmentVariableIntValue("KRITAEX_THEME_TRACE") == 1) {
+        qInfo().noquote() << "[KritaEX theme]" << stage;
+    }
+}
+
 } // namespace
 
 class ThemeManager::ThemeManagerPriv
@@ -154,6 +161,7 @@ public:
     QString                currentThemeName;
     QMap<QString, QString> themeMap;
     QPointer<QColorDialog> colorDialog;
+    bool colorCommitPending = false;
     QPointer<QMenu> savedThemeMenu;
     QColor activeAccent;
 
@@ -235,9 +243,18 @@ void ThemeManager::slotChangePalette()
         d->activeAccent = QColor(metadata.readEntry("Accent", QString()));
     }
     if (d->activeAccent.isValid()) {
+        const QPointer<ThemeManager> guard(this);
+        const QPalette palette = exPalette(qApp->palette(), d->activeAccent);
+        traceColorCommit("palette update");
         qApp->setProperty("KDE_COLOR_SCHEME_PATH", filename.isEmpty() ? QVariant() : QVariant(filename));
-        qApp->setPalette(exPalette(qApp->palette(), d->activeAccent));
+        if (!guard) return;
+        // If the last live preview already applied this palette, don't dispatch it twice.
+        if (qApp->palette() != palette) qApp->setPalette(palette);
+        if (!guard) return;
+        traceColorCommit("notify theme observers");
         KisConfigNotifier::instance()->notifyColorThemeChanged(filename);
+        if (!guard) return;
+        traceColorCommit("queue main window refresh");
         Q_EMIT signalThemeChanged();
         return;
     }
@@ -349,6 +366,7 @@ void ThemeManager::addSavedThemeAction(const QString &name)
 
 void ThemeManager::customizeColors()
 {
+    if (d->colorCommitPending) return;
     if (d->colorDialog) {
         d->colorDialog->raise();
         d->colorDialog->activateWindow();
@@ -380,28 +398,39 @@ void ThemeManager::customizeColors()
     connect(previewTimer, &QTimer::timeout, this, [this, dialog, original]() {
         const QColor color = dialog->currentColor();
         if (color.isValid()) {
+            const QPointer<ThemeManager> guard(this);
             qApp->setPalette(exPalette(original, normalizeSeed(color)));
-            Q_EMIT signalThemePreviewChanged();
+            if (guard) Q_EMIT signalThemePreviewChanged();
         }
     });
     connect(dialog, &QDialog::finished, this, [this, dialog, previewTimer, original](int result) {
         previewTimer->stop();
         const QColor seed = dialog->selectedColor();
-        d->colorDialog.clear();
-        if (result != QDialog::Accepted || !seed.isValid()) {
-            qApp->setPalette(original);
+        const bool accepted = result == QDialog::Accepted && seed.isValid();
+        d->colorCommitPending = true;
+        traceColorCommit(accepted ? "picker accepted" : "picker canceled");
+
+        // QColorDialog::done is still unwinding at finished(). Wait until the
+        // window has actually been destroyed, then deliver the value-only
+        // transaction on the event loop. No file/menu/palette work runs from done().
+        connect(dialog, &QObject::destroyed, this, [this, accepted, seed, original]() {
+            d->colorCommitPending = false;
+            const QPointer<ThemeManager> guard(this);
+            traceColorCommit("picker destroyed");
+            if (accepted && saveCustomColors(normalizeSeed(seed))) return;
+            if (!guard) return;
+
+            if (qApp->palette() != original) qApp->setPalette(original);
+            if (!guard) return;
             Q_EMIT signalThemePreviewChanged();
-            return;
-        }
-        if (!saveCustomColors(normalizeSeed(seed))) {
-            qApp->setPalette(original);
-            Q_EMIT signalThemePreviewChanged();
+            if (!guard || !accepted) return;
+
             auto *warning = new QMessageBox(QMessageBox::Warning, i18n("Customize Theme Colors"),
                                             i18n("Could not save the custom color theme."), QMessageBox::Ok,
                                             qobject_cast<QWidget *>(parent()));
             warning->setAttribute(Qt::WA_DeleteOnClose);
             warning->open();
-        }
+        }, Qt::QueuedConnection);
     });
     dialog->show();
 }
@@ -434,15 +463,20 @@ bool ThemeManager::saveCustomColors(const QColor &seed)
     section("Tooltip", QPalette::ToolTipBase, QPalette::ToolTipText);
     section("Selection", QPalette::Highlight, QPalette::HighlightedText);
 
+    traceColorCommit("write color scheme");
     QSaveFile file(path);
     if (!dir.mkpath(QStringLiteral("color-schemes")) || !file.open(QIODevice::WriteOnly)
         || file.write(data) != data.size() || !file.commit()) {
+        traceColorCommit("color scheme write failed");
         return false;
     }
     if (d->themeMap.contains(name)) KSharedConfig::openConfig(path)->reparseConfiguration();
     d->themeMap.insert(name, path);
+    const QPointer<ThemeManager> guard(this);
+    traceColorCommit("register saved theme menu entry");
     addSavedThemeAction(name);
-    setCurrentTheme(name);
+    if (guard) setCurrentTheme(name);
+    traceColorCommit("commit transaction returned");
     return true;
 }
 

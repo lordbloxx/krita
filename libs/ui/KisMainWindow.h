@@ -475,10 +475,12 @@ private:
 
     QByteArray borrowWorkspace(KisMainWindow *borrower);
 
+    void installKritaExChrome();
     void customizeTabBar();
 
     void setMainWindowLayoutForCurrentMainWidget(int widgetIndex, bool widgetIndexChanged);
     bool applyExDrawingWorkspace();
+    void setExAnimationWorkspace(bool enabled);
     void applyCanvasThemePalette(const QPalette &palette);
     void adjustLayoutForWelcomePage();
     void applyActionIconOverridesFromLocalXML();

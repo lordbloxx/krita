@@ -379,7 +379,7 @@ void KisImageConfig::setOnionSkinTintColorBackward(const QColor &value)
 
 QColor KisImageConfig::onionSkinTintColorForward() const
 {
-    return m_config.readEntry("oninSkinTintColorForward", QColor(Qt::green));
+    return m_config.readEntry("oninSkinTintColorForward", QColor(65, 135, 255));
 }
 
 void KisImageConfig::setOnionSkinTintColorForward(const QColor &value)

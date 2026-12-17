@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: CC0-1.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $StagingParent,
+    [Parameter(Mandatory)] [string] $RepositoryRoot,
+    [Parameter(Mandatory)] [string] $OfficialIco,
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [Parameter(Mandatory)] [string] $BuildInputs
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$heads = @(Get-ChildItem -LiteralPath $StagingParent -Directory | Where-Object {
+    (Test-Path -LiteralPath (Join-Path $_.FullName 'KritaEX.exe') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\krita.exe') -PathType Leaf)
+})
+if ($heads.Count -ne 1) { throw 'Expected exactly one verified portable extraction' }
+$script = Join-Path $RepositoryRoot 'packaging\windows\installer\KritaEX.iss'
+$license = Join-Path $RepositoryRoot 'COPYING'
+foreach ($required in @($script, $license, $BuildInputs, $OfficialIco)) {
+    if (!(Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing installer input: $required" }
+}
+$revision = (git -C $RepositoryRoot rev-parse HEAD).Trim()
+if ($revision -notmatch '^[0-9a-f]{40}$' -or $revision -cne $env:GITHUB_SHA) {
+    throw 'Installer source does not match the workflow revision'
+}
+$sourceUrl = "https://github.com/lordbloxx/krita/tree/$revision"
+$sourceArchive = "https://github.com/lordbloxx/krita/archive/$revision.zip"
+$stage = $heads[0].FullName
+$licenseText = Join-Path $stage 'COPYING.txt'
+Copy-Item -LiteralPath $license -Destination $licenseText
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSES') -Destination (Join-Path $stage 'KritaEX-LICENSES') -Recurse
+Copy-Item -LiteralPath $BuildInputs -Destination (Join-Path $stage 'BUILD-INPUTS.txt')
+@(
+    'KritaEX 0.5: unofficial Krita derivative.'
+    "Exact source and build scripts: $sourceUrl"
+    "Source archive: $sourceArchive"
+    'See COPYING.txt, KritaEX-LICENSES and the license notices alongside bundled dependencies.'
+    'See BUILD-INPUTS.txt for the recorded build-dependency revisions.'
+) | Set-Content -LiteralPath (Join-Path $stage 'CORRESPONDING-SOURCE.txt') -Encoding utf8
+
+$null = New-Item -ItemType Directory -Path $OutputDirectory -Force
+# GitHub's Windows 2025 inventory does not guarantee ISCC. Install the pinned
+# upstream compiler and verify bytes before execution, not a moving package alias.
+$compilerVersion = '6.7.4'
+$compilerSha256 = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+$compilerUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+$compilerBootstrap = Join-Path $OutputDirectory 'innosetup-bootstrap.exe'
+$compilerDir = Join-Path $OutputDirectory 'inno-compiler'
+$ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest -Uri $compilerUrl -OutFile $compilerBootstrap
+if ((Get-FileHash -LiteralPath $compilerBootstrap -Algorithm SHA256).Hash -ine $compilerSha256) {
+    throw 'Inno Setup compiler download failed SHA256 verification'
+}
+$bootstrap = Start-Process -PassThru -FilePath $compilerBootstrap -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $compilerDir))
+if (!$bootstrap.WaitForExit(180000)) { $bootstrap.Kill($true); throw 'Inno Setup compiler installation timed out' }
+if ($bootstrap.ExitCode -ne 0) { throw "Inno Setup compiler installation returned $($bootstrap.ExitCode)" }
+$compiler = Join-Path $compilerDir 'ISCC.exe'
+if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup command-line compiler missing after installation' }
+Write-Host "Inno Setup compiler: $((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion)"
+$output = Join-Path $OutputDirectory 'KritaEX-v0.5-Setup.exe'
+& $compiler "--define=StageRoot=$stage" "--define=SetupIco=$OfficialIco" "--define=OutputRoot=$OutputDirectory" "--define=SourceUrl=$sourceUrl" "--define=LicenseTxt=$licenseText" $script
+if (!(Test-Path -LiteralPath $output -PathType Leaf)) { throw 'Inno Setup output missing' }
+
+$installDir = Join-Path $OutputDirectory 'Installer Smoke App'
+if (Test-Path -LiteralPath $installDir) { throw 'Refusing to use a pre-existing smoke directory' }
+$startMenuLink = Join-Path ([Environment]::GetFolderPath('Programs')) 'KritaEX.lnk'
+$desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'KritaEX.lnk'
+if ((Test-Path -LiteralPath $startMenuLink) -or (Test-Path -LiteralPath $desktopLink)) {
+    throw 'Refusing to test on a profile with existing KritaEX shortcuts'
+}
+$setupLog = Join-Path $OutputDirectory 'setup.log'
+$p = Start-Process -PassThru -FilePath $output -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=desktopicon', ('/DIR="{0}"' -f $installDir), ('/LOG="{0}"' -f $setupLog))
+if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'KritaEX installer timed out' }
+if ($p.ExitCode -ne 0) { throw "Setup returned $($p.ExitCode)" }
+$launcher = Join-Path $installDir 'KritaEX.exe'
+$icon = Join-Path $installDir 'KritaEX.ico'
+foreach ($sourceFile in (Get-ChildItem -LiteralPath $stage -Recurse -File -Force)) {
+    $relative = [IO.Path]::GetRelativePath($stage, $sourceFile.FullName)
+    $installedFile = Join-Path $installDir $relative
+    if (!(Test-Path -LiteralPath $installedFile -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $sourceFile.FullName).Hash -cne (Get-FileHash -LiteralPath $installedFile).Hash) {
+        throw "Installed payload differs: $relative"
+    }
+}
+if (!(Test-Path -LiteralPath $icon -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $icon).Hash -cne (Get-FileHash -LiteralPath $OfficialIco).Hash) { throw 'Installed shortcut icon differs' }
+$shell = New-Object -ComObject WScript.Shell
+foreach ($link in @($startMenuLink, $desktopLink)) {
+    if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw "Shortcut missing: $link" }
+    $shortcut = $shell.CreateShortcut($link)
+    if ($shortcut.TargetPath -ine $launcher -or ($shortcut.IconLocation -replace ',\s*-?\d+$', '') -ine $icon) {
+        throw "Incorrect shortcut target or icon: $link"
+    }
+}
+
+$originalPath = $env:PATH
+$originalQpa = $env:QT_QPA_PLATFORM
+try {
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+    $env:QT_QPA_PLATFORM = 'windows'
+    $versionLog = Join-Path $OutputDirectory 'installed-version.log'
+    $p = Start-Process -PassThru -FilePath $launcher -ArgumentList '--version' -WorkingDirectory $installDir -RedirectStandardOutput $versionLog -RedirectStandardError (Join-Path $OutputDirectory 'installed-version-error.log')
+    if (!$p.WaitForExit(60000)) { $p.Kill($true); throw 'Installed launcher timed out' }
+    if ($p.ExitCode -ne 0 -or (Get-Content -LiteralPath $versionLog -Raw) -notmatch '\d+\.\d+\.\d+') {
+        throw "Installed launcher failed: $($p.ExitCode)"
+    }
+} finally {
+    $env:PATH = $originalPath
+    $env:QT_QPA_PLATFORM = $originalQpa
+}
+$marker = Join-Path $installDir 'keep-user-file.txt'
+'do not delete' | Set-Content -LiteralPath $marker
+$uninstaller = @(Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File)
+if ($uninstaller.Count -ne 1) { throw 'Expected one uninstaller' }
+$uninstallLog = Join-Path $OutputDirectory 'uninstall.log'
+$p = Start-Process -PassThru -FilePath $uninstaller[0].FullName -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="{0}"' -f $uninstallLog))
+if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'KritaEX uninstaller timed out' }
+if ($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $launcher) -or (Test-Path -LiteralPath $icon) -or
+    (Test-Path -LiteralPath $startMenuLink) -or (Test-Path -LiteralPath $desktopLink) -or
+    !(Test-Path -LiteralPath $marker -PathType Leaf)) { throw "Uninstall verification failed: $($p.ExitCode)" }
+
+$sourceZip = Join-Path $OutputDirectory 'KritaEX-v0.5-Source.zip'
+git -C $RepositoryRoot archive --format=zip "--output=$sourceZip" '--prefix=KritaEX-v0.5/' $revision
+foreach ($file in @($output, $sourceZip)) {
+    (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash | Set-Content -LiteralPath "$file.sha256"
+}
+$installerInputs = Join-Path $OutputDirectory 'BUILD-INPUTS.txt'
+Copy-Item -LiteralPath $BuildInputs -Destination $installerInputs
+"InnoSetup=$compilerVersion (SHA256 $compilerSha256)" | Add-Content -LiteralPath $installerInputs
+Write-Host "Unsigned installer smoke passed: $((Get-Item -LiteralPath $output).Length) bytes"

@@ -2,6 +2,7 @@
 #include "kis_ex_brush_strip.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -32,6 +33,7 @@
 #include <KisViewManager.h>
 #include <brushengine/kis_paintop_preset.h>
 #include <kis_canvas_resource_provider.h>
+#include <kis_config.h>
 #include <kis_image_config.h>
 #include <kis_paintop_box.h>
 #include <kis_slider_spin_box.h>
@@ -269,8 +271,40 @@ void KisExBrushStrip::buildStrip()
     m_presets->setFilterInCurrentTag(true);
     m_tags = new KisTagModel(ResourceType::PaintOpPresets, container);
 
+    auto *carriage = new QWidget(container);
+    auto *carriageLayout = new QVBoxLayout(carriage);
+    carriageLayout->setContentsMargins(0, 0, 0, 0);
+    carriageLayout->setSpacing(3);
+
+    auto *toggleRow = new QHBoxLayout;
+    toggleRow->addStretch();
+    auto *toggle = new QToolButton(container);
+    toggle->setObjectName(QStringLiteral("KritaExBrushCarouselToggle"));
+    toggle->setAutoRaise(true);
+    toggle->setFocusPolicy(Qt::TabFocus);
+    toggleRow->addWidget(toggle);
+    layout->addLayout(toggleRow);
+    layout->addWidget(carriage);
+    const auto setCollapsed = [carriage, toggle](bool collapsed) {
+        const bool moveFocus = collapsed && carriage->isAncestorOf(QApplication::focusWidget());
+        carriage->setVisible(!collapsed);
+        toggle->setArrowType(collapsed ? Qt::UpArrow : Qt::DownArrow);
+        const QString label = collapsed ? i18n("Show brush carousel") : i18n("Hide brush carousel");
+        toggle->setAccessibleName(label);
+        toggle->setToolTip(label);
+        if (moveFocus) {
+            toggle->setFocus(Qt::OtherFocusReason);
+        }
+    };
+    setCollapsed(KisConfig(true).readEntry("KritaEXBrushCarouselCollapsed", false));
+    connect(toggle, &QToolButton::clicked, this, [carriage, setCollapsed] {
+        const bool collapsed = !carriage->isHidden();
+        setCollapsed(collapsed);
+        KisConfig(false).writeEntry("KritaEXBrushCarouselCollapsed", collapsed);
+    });
+
     auto *controls = new QHBoxLayout;
-    auto *tabs = new QTabBar(container);
+    auto *tabs = new QTabBar(carriage);
     tabs->setObjectName(QStringLiteral("KritaExBrushTabs"));
     tabs->setExpanding(false);
     tabs->setUsesScrollButtons(true);
@@ -288,28 +322,28 @@ void KisExBrushStrip::buildStrip()
     tab(i18nc("@title:tab", "Effects"), QStringLiteral("FX"));
     controls->addWidget(tabs, 1);
 
-    auto *custom = new QToolButton(container);
+    auto *custom = new QToolButton(carriage);
     custom->setText(i18n("Custom"));
     custom->setPopupMode(QToolButton::InstantPopup);
     auto *tagMenu = new QMenu(custom);
     custom->setMenu(tagMenu);
     controls->addWidget(custom);
 
-    auto *search = new QLineEdit(container);
+    auto *search = new QLineEdit(carriage);
     search->setPlaceholderText(i18n("Search brushes"));
     search->setAccessibleName(i18n("Search brushes"));
     search->setClearButtonEnabled(true);
     search->setMaximumWidth(142);
     search->setMinimumWidth(64);
     controls->addWidget(search);
-    layout->addLayout(controls);
+    carriageLayout->addLayout(controls);
 
-    m_empty = new QLabel(i18n("No brushes match this filter."), container);
+    m_empty = new QLabel(i18n("No brushes match this filter."), carriage);
     m_empty->setAlignment(Qt::AlignCenter);
-    layout->addWidget(m_empty);
+    carriageLayout->addWidget(m_empty);
 
     auto *row = new QHBoxLayout;
-    m_view = new StripView(container);
+    m_view = new StripView(carriage);
     m_view->setObjectName(QStringLiteral("KritaExBrushCards"));
     m_view->setAccessibleName(i18n("Brush presets"));
     m_view->setModel(m_presets);
@@ -330,8 +364,8 @@ void KisExBrushStrip::buildStrip()
     m_view->setMinimumHeight(84);
     m_view->setMaximumHeight(96);
 
-    const auto addArrow = [this, container, row](Qt::ArrowType arrow, const QString &name) {
-        auto *button = new QToolButton(container);
+    const auto addArrow = [this, carriage, row](Qt::ArrowType arrow, const QString &name) {
+        auto *button = new QToolButton(carriage);
         button->setArrowType(arrow);
         button->setAccessibleName(name);
         button->setToolTip(name);
@@ -352,7 +386,7 @@ void KisExBrushStrip::buildStrip()
     addArrow(Qt::LeftArrow, i18n("Previous brushes"));
     row->addWidget(m_view, 1);
     addArrow(Qt::RightArrow, i18n("Next brushes"));
-    layout->addLayout(row);
+    carriageLayout->addLayout(row);
 
     const auto setTabFilter = [this, tabs, custom] {
         custom->setText(i18n("Custom"));

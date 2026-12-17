@@ -22,7 +22,11 @@
 #include <QDockWidget>
 #include <QIcon>
 #include <QInputDialog>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QLayout>
+#include <QToolBar>
+#include <QToolButton>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMutex>
@@ -289,7 +293,11 @@ public:
     KActionMenu *windowMenu {nullptr};
     KActionMenu *documentMenu {nullptr};
     KActionMenu *workspaceMenu {nullptr};
+    QAction *exDocumentChromeAction {nullptr};
+    bool exMainToolbarHiddenForWelcome {false};
     QByteArray beforeExDrawingWorkspace;
+    QByteArray beforeExAnimationWorkspace;
+    QAction *exAnimationWorkspace {nullptr};
     bool exDrawingWorkspacePending {false};
 
     KisKHelpMenu *helpMenu  {nullptr};
@@ -669,6 +677,7 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     d->toolbarList = toolbarList;
 
     applyToolBarLayout();
+    installKritaExChrome();
 
     d->viewManager->updateGUI();
     d->viewManager->updateIcons();
@@ -978,18 +987,55 @@ void KisMainWindow::slotPreferences()
     }
 }
 
+namespace
+{
+template <typename T>
+QList<QPointer<T>> guardThemeObjects(const QList<T *> &objects)
+{
+    QList<QPointer<T>> guarded;
+    guarded.reserve(objects.size());
+    for (T *object : objects) {
+        guarded.append(QPointer<T>(object));
+    }
+    return guarded;
+}
+
+QList<QPointer<QObject>> guardedThemeWidgetTree(QWidget *root)
+{
+    QList<QPointer<QObject>> objects {QPointer<QObject>(root)};
+    for (int i = 0; i < objects.size(); ++i) {
+        const auto object = objects.at(i);
+        if (object && qobject_cast<QWidget *>(object.data())) {
+            for (QObject *child : object->children()) {
+                objects.append(QPointer<QObject>(child));
+            }
+        }
+    }
+    return objects;
+}
+
+void traceThemeRefresh(const char *stage)
+{
+    if (qEnvironmentVariableIntValue("KRITAEX_THEME_TRACE") == 1) {
+        qInfo().noquote() << "[KritaEX theme]" << stage;
+    }
+}
+}
+
 void KisMainWindow::applyCanvasThemePalette(const QPalette &palette)
 {
-    if (d->mdiArea) {
-        d->mdiArea->setPalette(palette);
-        for (int i=0; i<d->mdiArea->subWindowList().size(); i++) {
-            QMdiSubWindow *window = d->mdiArea->subWindowList().at(i);
-            if (window) {
-                window->setPalette(palette);
-                KisView *view = qobject_cast<KisView*>(window->widget());
-                if (view) {
-                    view->slotThemeChanged(palette);
-                }
+    const QPointer<KisMainWindow> guard(this);
+    const QPointer<QMdiArea> mdi(d->mdiArea);
+    if (!mdi) return;
+    const auto windows = guardThemeObjects(mdi->subWindowList());
+    mdi->setPalette(palette);
+    for (const auto &window : windows) {
+        if (!guard) return;
+        if (!window) continue;
+        window->setPalette(palette);
+        if (window) {
+            if (auto *view = qobject_cast<KisView *>(window->widget())) {
+                view->slotThemeChanged(palette);
             }
         }
     }
@@ -997,25 +1043,26 @@ void KisMainWindow::applyCanvasThemePalette(const QPalette &palette)
 
 void KisMainWindow::updateTheme()
 {
-    // reload action icons!
-    Q_FOREACH (QAction *action, actionCollection()->actions()) {
-        KisIconUtils::updateIcon(action);
+    const QPointer<KisMainWindow> guard(this);
+    const QPalette palette = qApp->palette();
+    const auto actions = guardThemeObjects(actionCollection()->actions());
+    for (const auto &action : actions) {
+        if (!guard) return;
+        if (action) KisIconUtils::updateIcon(action.data());
     }
-    applyCanvasThemePalette(qApp->palette());
-
+    if (!guard) return;
+    applyCanvasThemePalette(palette);
+    if (!guard) return;
     customizeTabBar();
+    if (!guard) return;
 
-    // Update toolbars
-    {
-        Q_FOREACH (KisToolBar* aToolBar, toolBars()) {
-            QObjectList objects;
-            objects.append(aToolBar);
-            while (!objects.isEmpty()) {
-                QWidget* widget = qobject_cast<QWidget*>(objects.takeFirst());
-                if (widget) {
-                    objects.append(widget->children());
-                    widget->setPalette(qApp->palette());
-                }
+    const auto bars = guardThemeObjects(toolBars());
+    for (const auto &bar : bars) {
+        const auto widgets = guardedThemeWidgetTree(bar.data());
+        for (const auto &widget : widgets) {
+            if (!guard) return;
+            if (auto *child = qobject_cast<QWidget *>(widget.data())) {
+                child->setPalette(palette);
             }
         }
     }
@@ -1023,46 +1070,44 @@ void KisMainWindow::updateTheme()
 
 void KisMainWindow::slotThemeChanged()
 {
+    const QPointer<KisMainWindow> guard(this);
     KConfigGroup group(KSharedConfig::openConfig(), "theme");
 #ifndef Q_OS_HAIKU
     if (group.readEntry("Theme", "") == d->themeManager->currentThemeName()) return;
 
-    // save theme changes instantly
+    traceThemeRefresh("save selected theme preference");
     group.writeEntry("Theme", d->themeManager->currentThemeName());
     group.sync();
 #endif
+    traceThemeRefresh("refresh owning window");
     updateTheme();
+    if (!guard) return;
 
-    // Make the other top level windows update as well
-    Q_FOREACH (QWidget* topLevelWidget, qApp->topLevelWidgets()) {
-        if (topLevelWidget == this) {
-            // Skip if the current top level widget is this window
-            continue;
-        }
-        if (topLevelWidget->isHidden()) {
-            // Skip unwanted top level widgets like menus, dropdowns, tooltips, etc.
-            continue;
-        }
-        KisMainWindow *topLevelMainWindow = qobject_cast<KisMainWindow*>(topLevelWidget);
-        if (topLevelMainWindow) {
-            topLevelMainWindow->updateTheme();
-            Q_EMIT topLevelMainWindow->themeChanged();
+    // Palette/icon events can rebuild widgets; never keep raw sibling pointers
+    // across dispatches, including children in other top-level windows.
+    traceThemeRefresh("refresh other windows");
+    const auto windows = guardThemeObjects(qApp->topLevelWidgets());
+    for (const auto &window : windows) {
+        if (!guard) return;
+        if (!window || window.data() == this || window->isHidden()) continue;
+        if (const QPointer<KisMainWindow> other(qobject_cast<KisMainWindow *>(window.data())); other) {
+            other->updateTheme();
+            if (other) Q_EMIT other->themeChanged();
         } else {
-            QObjectList objects;
-            objects.append(topLevelWidget);
-            while (!objects.isEmpty()) {
-                QWidget* widget = qobject_cast<QWidget*>(objects.takeFirst());
-                if (widget) {
-                    objects.append(widget->children());
-                    KisIconUtils::updateIconCommon(widget);
-                }
+            const auto widgets = guardedThemeWidgetTree(window.data());
+            for (const auto &widget : widgets) {
+                if (!guard) return;
+                if (widget) KisIconUtils::updateIconCommon(widget.data());
             }
         }
     }
 
+    if (!guard) return;
+    traceThemeRefresh("apply local icon overrides");
     applyActionIconOverridesFromLocalXML();
-
+    if (!guard) return;
     Q_EMIT themeChanged();
+    traceThemeRefresh("main window refresh returned");
 }
 
 void KisMainWindow::customizeTabBar()
@@ -1766,6 +1811,21 @@ void KisMainWindow::showEvent(QShowEvent *event)
 
 void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, bool widgetIndexChanged)
 {
+    if (d->exDocumentChromeAction) {
+        d->exDocumentChromeAction->setVisible(widgetIndex == 1);
+    }
+    if (widgetIndex == 1 && d->exMainToolbarHiddenForWelcome) {
+        if (auto *toolbar = findChild<QToolBar *>(QStringLiteral("mainToolBar"))) {
+            toolbar->show();
+        }
+        d->exMainToolbarHiddenForWelcome = false;
+    }
+
+    if (d->exAnimationWorkspace) {
+        if (widgetIndex == 0) setExAnimationWorkspace(false);
+        auto *timeline = dockWidget(QStringLiteral("TimelineDocker"));
+        d->exAnimationWorkspace->setEnabled(widgetIndex != 0 && timeline && timeline->isAreaAllowed(Qt::BottomDockWidgetArea));
+    }
 
     if (widgetIndex == 0) {
         if (widgetIndexChanged) {
@@ -1787,7 +1847,7 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
         adjustLayoutForWelcomePage();
     }
     else {
-        setAutoSaveSettings(d->windowStateConfig, false);
+        if (d->beforeExAnimationWorkspace.isEmpty()) setAutoSaveSettings(d->windowStateConfig, false);
         if (d->exDrawingWorkspacePending) {
             d->exDrawingWorkspacePending = false;
             applyExDrawingWorkspace();
@@ -1816,7 +1876,13 @@ void KisMainWindow::adjustLayoutForWelcomePage()
     }
     QList<QToolBar *> toolbars = findChildren<QToolBar *>();
     for (QToolBar *toolbar : toolbars) {
-        if (toolbar->objectName() != "mainToolBar") {
+        if (toolbar->objectName() == QStringLiteral("KritaEXChrome")) continue;
+        if (toolbar->objectName() == QStringLiteral("mainToolBar")) {
+            if (d->exDocumentChromeAction && !toolbar->isHidden()) {
+                d->exMainToolbarHiddenForWelcome = true;
+                toolbar->hide();
+            }
+        } else {
             toolbar->hide();
         }
     }
@@ -2053,6 +2119,8 @@ const KConfigGroup &KisMainWindow::windowStateConfig() const
 
 void KisMainWindow::saveWindowState(bool restoreNormalState)
 {
+    // The animation layout is temporary; never overwrite the drawing profile with it.
+    if (!d->beforeExAnimationWorkspace.isEmpty()) return;
     // We don't need to save welcome page's layout
     if (d->widgetStack->currentIndex() == 0) {
         // TODO(sh_zam): We should still save position/geometry, right?
@@ -2783,8 +2851,67 @@ void KisMainWindow::windowFocused()
 }
 
 
+void KisMainWindow::setExAnimationWorkspace(bool enabled)
+{
+    if (!d->exAnimationWorkspace) return;
+
+    if (!enabled) {
+        if (!d->beforeExAnimationWorkspace.isEmpty()) {
+            if (!KXmlGuiWindow::restoreState(d->beforeExAnimationWorkspace)) {
+                d->exAnimationWorkspace->setChecked(true);
+                return;
+            }
+            d->beforeExAnimationWorkspace.clear();
+            if (d->widgetStack && d->widgetStack->currentIndex() == 1) {
+                setAutoSaveSettings(d->windowStateConfig, false);
+            }
+        }
+        d->exAnimationWorkspace->setChecked(false);
+        return;
+    }
+
+    if (!d->beforeExAnimationWorkspace.isEmpty()) return;
+    auto *timeline = dockWidget(QStringLiteral("TimelineDocker"));
+    if (!d->widgetStack || d->widgetStack->currentIndex() != 1 || !timeline
+        || !timeline->isAreaAllowed(Qt::BottomDockWidgetArea)) {
+        d->exAnimationWorkspace->setChecked(false);
+        return;
+    }
+
+    // Save and restore only Qt layout state: no document, animation, or brush resource is replaced.
+    d->beforeExAnimationWorkspace = saveState();
+    resetAutoSaveSettings();
+
+    const auto placeDock = [this](QDockWidget *dock, Qt::DockWidgetArea area) {
+        dock->setFloating(false);
+        removeDockWidget(dock);
+        addDockWidget(area, dock);
+        dock->show();
+    };
+    placeDock(timeline, Qt::BottomDockWidgetArea);
+    if (auto *presets = dockWidget(QStringLiteral("KritaExBrushStrip"))) {
+        if (presets->isVisible() && !presets->isFloating() && dockWidgetArea(presets) == Qt::BottomDockWidgetArea) {
+            tabifyDockWidget(timeline, presets);
+        }
+    }
+    timeline->raise();
+
+    auto *onionSkins = dockWidget(QStringLiteral("OnionSkinsDocker"));
+    if (onionSkins && onionSkins->isAreaAllowed(Qt::RightDockWidgetArea)) {
+        placeDock(onionSkins, Qt::RightDockWidgetArea);
+        if (auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"))) {
+            if (dockWidgetArea(colors) == Qt::RightDockWidgetArea && colors->isVisible() && !colors->isFloating()) {
+                tabifyDockWidget(colors, onionSkins);
+            }
+        }
+        onionSkins->raise();
+    }
+    d->exAnimationWorkspace->setChecked(true);
+}
+
 bool KisMainWindow::applyExDrawingWorkspace()
 {
+    setExAnimationWorkspace(false);
     auto *tools = dockWidget(QStringLiteral("ToolBox"));
     auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"));
     auto *layers = dockWidget(QStringLiteral("KisLayerBox"));
@@ -2864,10 +2991,12 @@ void KisMainWindow::updateWindowMenu()
     menu->addAction(d->workspaceMenu);
     QMenu *workspaceMenu = d->workspaceMenu->menu();
     workspaceMenu->clear();
+    if (d->exAnimationWorkspace) workspaceMenu->addAction(d->exAnimationWorkspace);
     QAction *exWorkspace = workspaceMenu->addAction(i18nc("@action:inmenu", "KritaEX Drawing Workspace"));
     exWorkspace->setEnabled(d->widgetStack && d->widgetStack->currentIndex() == 1);
     connect(exWorkspace, &QAction::triggered, this, [this] {
         if (!d->widgetStack || d->widgetStack->currentIndex() != 1) return;
+        setExAnimationWorkspace(false);
         const QByteArray before = saveState();
         if (applyExDrawingWorkspace() && d->beforeExDrawingWorkspace.isEmpty()) {
             d->beforeExDrawingWorkspace = before;
@@ -3211,6 +3340,14 @@ void KisMainWindow::createActions()
     actionManager->createStandardAction(KStandardAction::ConfigureToolbars, this, SLOT(slotConfigureToolbars()));
     d->fullScreenMode = actionManager->createStandardAction(KStandardAction::FullScreen, this, SLOT(viewFullscreen(bool)));
 
+    d->exAnimationWorkspace = new QAction(KisIconUtils::loadIcon("render-animation"),
+                                          i18nc("@action:inmenu", "KritaEX Animation Workspace"), this);
+    d->exAnimationWorkspace->setCheckable(true);
+    d->exAnimationWorkspace->setEnabled(false);
+    d->exAnimationWorkspace->setToolTip(i18n("Switch between drawing and animation without closing the document."));
+    actionCollection()->addAction("kritaex_animation_workspace", d->exAnimationWorkspace);
+    connect(d->exAnimationWorkspace, &QAction::triggered, this, &KisMainWindow::setExAnimationWorkspace);
+
     d->recentFiles = KStandardAction::openRecent(this, SLOT(slotFileOpenRecent(QUrl)), actionCollection());
 
     d->saveAction = actionManager->createStandardAction(KStandardAction::Save, this, SLOT(slotFileSave()));
@@ -3269,8 +3406,9 @@ void KisMainWindow::createActions()
     connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, this, [] {
         // Document views have explicit palettes, so they do not inherit a temporary app palette.
         const QPalette palette = qApp->palette();
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *window = qobject_cast<KisMainWindow *>(widget)) {
+        const auto windows = guardThemeObjects(QApplication::topLevelWidgets());
+        for (const auto &widget : windows) {
+            if (auto *window = qobject_cast<KisMainWindow *>(widget.data())) {
                 window->applyCanvasThemePalette(palette);
             }
         }
@@ -3369,6 +3507,139 @@ void KisMainWindow::createActions()
         QAction *action = actionManager->createAction("lock_toolbars");
         connectControl(action, KisToolBar::toolBarStateModel(), "toolBarsLocked");
     }
+}
+
+
+void KisMainWindow::installKritaExChrome()
+{
+#ifdef Q_OS_WIN
+    // Keep the native title bar: Windows still handles system menus, Snap,
+    // resizing, minimize/maximize and close. The strip below is client UI.
+    auto *bar = menuBar();
+    bar->setNativeMenuBar(false);
+    const KConfigGroup ui(KSharedConfig::openConfig(), "KritaEX UI");
+    const auto showClassicMenus = [bar](bool visible) {
+        bar->setMaximumHeight(visible ? QWIDGETSIZE_MAX : 0);
+    };
+    showClassicMenus(ui.readEntry("ClassicMenuBar", false));
+
+    auto *chrome = new QToolBar(i18nc("@title:window", "KritaEX"), this);
+    chrome->setObjectName(QStringLiteral("KritaEXChrome"));
+    chrome->setMovable(false);
+    chrome->setFloatable(false);
+    chrome->setAllowedAreas(Qt::TopToolBarArea);
+    chrome->toggleViewAction()->setVisible(false);
+    chrome->setIconSize(QSize(21, 21));
+    chrome->setStyleSheet(QStringLiteral(R"(
+        QToolBar#KritaEXChrome { background: palette(window); border: 0;
+            border-bottom: 1px solid palette(mid); padding: 3px 8px; spacing: 4px; }
+        QToolBar#KritaEXChrome QToolButton { border: 1px solid transparent;
+            padding: 4px; border-radius: 6px; }
+        QToolBar#KritaEXChrome QToolButton:hover { background: palette(button);
+            border-color: palette(mid); }
+        QToolBar#KritaEXChrome QToolButton:pressed,
+        QToolBar#KritaEXChrome QToolButton:checked { background: palette(highlight);
+            color: palette(highlighted-text); }
+        QToolBar#KritaEXChrome QToolButton:focus { border-color: palette(highlight); }
+    )"));
+
+    auto *brand = new QWidget(chrome);
+    auto *brandLayout = new QHBoxLayout(brand);
+    brandLayout->setContentsMargins(0, 0, 6, 0);
+    auto *logo = new QLabel(brand);
+    logo->setPixmap(qApp->windowIcon().pixmap(QSize(24, 24)));
+    auto *wordmark = new QLabel(QStringLiteral("KritaEX"), brand);
+    QFont titleFont = wordmark->font();
+    titleFont.setBold(true);
+    wordmark->setFont(titleFont);
+    brandLayout->addWidget(logo);
+    brandLayout->addWidget(wordmark);
+    chrome->addWidget(brand);
+
+    auto *spacer = new QWidget(chrome);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    chrome->addWidget(spacer);
+
+    auto *documentControls = new QWidget(chrome);
+    auto *documentLayout = new QHBoxLayout(documentControls);
+    documentLayout->setContentsMargins(0, 0, 0, 0);
+    documentLayout->setSpacing(4);
+    const auto addDocumentAction = [documentControls, documentLayout](QAction *action) {
+        if (!action) return;
+        auto *button = new QToolButton(documentControls);
+        button->setAutoRaise(true);
+        button->setFocusPolicy(Qt::TabFocus);
+        button->setDefaultAction(action);
+        documentLayout->addWidget(button);
+    };
+    addDocumentAction(d->undo);
+    addDocumentAction(d->redo);
+
+    auto *zoom = new QToolButton(documentControls);
+    zoom->setAutoRaise(true);
+    zoom->setFocusPolicy(Qt::TabFocus);
+    zoom->setText(i18nc("@action:button", "Zoom"));
+    zoom->setPopupMode(QToolButton::InstantPopup);
+    auto *zoomMenu = new QMenu(zoom);
+    for (const char *id : {"view_zoom_in", "view_zoom_out", "zoom_to_100pct",
+                           "zoom_to_fit", "zoom_to_fit_width", "zoom_to_fit_height"}) {
+        if (QAction *action = actionCollection()->action(QString::fromLatin1(id))) {
+            zoomMenu->addAction(action);
+        }
+    }
+    zoom->setMenu(zoomMenu);
+    documentLayout->addWidget(zoom);
+    addDocumentAction(d->fullScreenMode);
+    addDocumentAction(actionCollection()->action(QStringLiteral("kritaex_animation_workspace")));
+    d->exDocumentChromeAction = chrome->addWidget(documentControls);
+    d->exDocumentChromeAction->setVisible(d->widgetStack->currentIndex() == 1);
+
+    auto *gear = new QToolButton(chrome);
+    gear->setAutoRaise(true);
+    gear->setFocusPolicy(Qt::TabFocus);
+    gear->setAccessibleName(i18nc("@action:button", "Application menu"));
+    gear->setToolTip(gear->accessibleName());
+    gear->setIcon(KisIconUtils::loadIcon("configure"));
+    if (gear->icon().isNull()) gear->setText(i18nc("@action:button", "Menu"));
+    gear->setPopupMode(QToolButton::InstantPopup);
+    auto *applicationMenu = new QMenu(gear);
+    gear->setMenu(applicationMenu);
+    connect(applicationMenu, &QMenu::aboutToShow, gear, [this, applicationMenu, showClassicMenus] {
+        applicationMenu->clear();
+        // Reuse XMLGUI's live menu actions. Plugin actions, enabled states,
+        // translated labels and shortcuts stay owned by the original menus.
+        const QList<QAction *> roots = menuBar()->actions();
+        for (QAction *action : roots) {
+            if (action->isVisible()) applicationMenu->addAction(action);
+        }
+        applicationMenu->addSeparator();
+        auto *classic = applicationMenu->addAction(i18nc("@option:check", "Show Traditional Menu Bar"));
+        classic->setCheckable(true);
+        classic->setChecked(menuBar()->maximumHeight() != 0);
+        connect(classic, &QAction::toggled, applicationMenu, [showClassicMenus](bool checked) {
+            showClassicMenus(checked);
+            KConfigGroup group(KSharedConfig::openConfig(), "KritaEX UI");
+            group.writeEntry("ClassicMenuBar", checked);
+            group.sync();
+        });
+    });
+    chrome->addWidget(gear);
+
+    // Put the chrome above the existing toolbars without unregistering them.
+    QToolBar *first = nullptr;
+    for (QToolBar *toolbar : findChildren<QToolBar *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (toolbar != chrome && toolBarArea(toolbar) == Qt::TopToolBarArea) {
+            first = toolbar;
+            break;
+        }
+    }
+    if (first) {
+        insertToolBar(first, chrome);
+        insertToolBarBreak(first);
+    } else {
+        addToolBar(Qt::TopToolBarArea, chrome);
+    }
+#endif
 }
 
 void KisMainWindow::applyToolBarLayout()

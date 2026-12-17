@@ -23,6 +23,7 @@ jobs:
           python-version: '3.13'
           architecture: x64
       - name: Prepare KDE Windows build dependencies
+        id: kde_dependencies
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -46,9 +47,23 @@ jobs:
             "KritaDepsManagement=$(git -C krita-deps-management rev-parse HEAD)"
             "KritaCIUtilities=$(git -C krita-deps-management/ci-utilities rev-parse HEAD)"
           ) | Set-Content D:\ks\build-inputs.txt
+          # Keep cache generations separate when the pinned toolchain or KDE build inputs change.
+          $kdeInputs = (Get-Content D:\ks\build-inputs.txt | Where-Object { $_ -notlike 'KritaEX=*' }) -join ';'
+          $cacheInputs = "llvm-mingw-20251118-ucrt-x86_64;cmake-3.31.12;ninja-1.12.1;Release;TestsOn;PchOff;$kdeInputs"
+          $cacheFingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($cacheInputs))).ToLowerInvariant()
+          "cache_fingerprint=$cacheFingerprint" >> $env:GITHUB_OUTPUT
           python -m venv PythonEnv
           .\PythonEnv\Scripts\python -m pip install -r krita-deps-management/requirements.txt -r krita-deps-management/ci-utilities/requirements-windows.txt
           .\PythonEnv\Scripts\python krita-deps-management/tools/setup-env.py --full-krita-env -v PythonEnv -p D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin -p D:\ks\llvm-mingw-20251118-ucrt-x86_64\x86_64-w64-mingw32\bin -p D:\ks\cmake-3.31.12-windows-x86_64\bin -p D:\ks\ninja
+      - name: Restore compiled C and C++ objects
+        id: ccache_restore
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: D:/ks/krita-ccache
+          key: kritaex-ccache-v1-${{ runner.os }}-x64-${{ steps.kde_dependencies.outputs.cache_fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            kritaex-ccache-v1-${{ runner.os }}-x64-${{ steps.kde_dependencies.outputs.cache_fingerprint }}-
       - name: Build, test and package the branch
         id: build_package
         shell: cmd
@@ -56,17 +71,30 @@ jobs:
           cd /d D:\ks\krita
           call env.bat || exit /b 1
           set "CI_COMMIT_SHORT_SHA=%GITHUB_SHA:~0,12%"
+          rem Override the KDE defaults after env.bat; the cache must match the restored directory.
+          set "CCACHE_DIR=D:\ks\krita-ccache"
+          set "CCACHE_MAXSIZE=750M"
+          set "CCACHE_COMPILERCHECK=content"
+          ccache --version || exit /b 1
+          ccache --zero-stats || exit /b 1
           rem Use the same LLVM MinGW ABI as the KDE prebuilt dependencies.
           set "LLVM_MINGW=D:/ks/llvm-mingw-20251118-ucrt-x86_64"
           set "PATH=D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin;D:\ks\llvm-mingw-20251118-ucrt-x86_64\x86_64-w64-mingw32\bin;D:\ks\cmake-3.31.12-windows-x86_64\bin;D:\ks\ninja;%PATH%"
           "%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang++.exe" --version || exit /b 1
-          cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/ks/krita/_install -DCMAKE_PREFIX_PATH:PATH=D:/ks/krita/_install -DCMAKE_C_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe -DCMAKE_CXX_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang++.exe -DCMAKE_RC_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe -DCMAKE_MAKE_PROGRAM:FILEPATH=D:/ks/ninja/ninja.exe -DBUILD_TESTING=ON -DKRITA_ENABLE_PCH=OFF || exit /b 1
+          cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/ks/krita/_install -DCMAKE_PREFIX_PATH:PATH=D:/ks/krita/_install -DCMAKE_C_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe -DCMAKE_CXX_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang++.exe -DCMAKE_RC_COMPILER:FILEPATH=%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe -DCMAKE_MAKE_PROGRAM:FILEPATH=D:/ks/ninja/ninja.exe -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DBUILD_TESTING=ON -DKRITA_ENABLE_PCH=OFF || exit /b 1
           findstr /I /R /C:"^CMAKE_CXX_COMPILER:.*=D:/ks/llvm-mingw" _build\CMakeCache.txt || exit /b 1
           cmake --build _build --parallel 3 --target kritalutdocker KisOcioDisplayFilterTest || exit /b 1
           cmake --build _build --parallel 3 || exit /b 1
+          ccache --show-stats > D:\ks\ccache-stats.txt || exit /b 1
+          type D:\ks\ccache-stats.txt
           cmake --install _build || exit /b 1
           set "QT_QPA_PLATFORM=offscreen"
           ctest --test-dir _build --output-on-failure --no-tests=error -R "[Pp]aint_?[Ii]nformation|[Ss]tabiliz|^KritaEXOffstagePaint$" || exit /b 1
+          rem Exercise the real native Windows widget path, not Qt's headless platform.
+          set "QT_QPA_PLATFORM="
+          set "KRITAEX_THEME_TRACE=1"
+          ctest --test-dir _build --output-on-failure --no-tests=error --timeout 90 -R "KisThemeAcceptTest$" || exit /b 1
+          set "KRITAEX_THEME_TRACE="
           if not exist "_build\krita\krita.ico" exit /b 1
           >"_build\krita-ex-launcher.rc" echo 1 ICON "D:/ks/krita/_build/krita/krita.ico"
           "%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe" -i "_build\krita-ex-launcher.rc" -O coff -o "_build\krita-ex-launcher-icon.o" || exit /b 1
@@ -74,6 +102,13 @@ jobs:
           "%LLVM_MINGW%/bin/llvm-readobj.exe" --coff-resources "D:\ks\KritaEX.exe" > "_build\krita-ex-launcher-resources.txt" || exit /b 1
           findstr /I /C:"GROUP_ICON" "_build\krita-ex-launcher-resources.txt" || exit /b 1
           python -u build-tools/ci-scripts/build-windows-package.py --skip-debug-package || exit /b 1
+      - name: Save updated compiler cache
+        if: steps.ccache_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: D:/ks/krita-ccache
+          key: kritaex-ccache-v1-${{ runner.os }}-x64-${{ steps.kde_dependencies.outputs.cache_fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify portable archive loads independently
         id: portable_smoke
         shell: pwsh
@@ -139,6 +174,25 @@ jobs:
             D:/ks/Krita-EX-win-x64.zip
             D:/ks/Krita-EX-win-x64.zip.sha256
           if-no-files-found: error
+      - name: Build and smoke-test unsigned Inno Setup candidate
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          & D:\ks\krita\packaging\windows\installer\build-kritaex-setup.ps1 `
+            -StagingParent D:\ks\smoke -RepositoryRoot D:\ks\krita `
+            -OfficialIco D:\ks\krita\_build\krita\krita.ico `
+            -OutputDirectory D:\ks\installer -BuildInputs D:\ks\build-inputs.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KritaEX-v0.5-Inno-Setup-candidate
+          path: |
+            D:/ks/installer/KritaEX-v0.5-Setup.exe
+            D:/ks/installer/KritaEX-v0.5-Setup.exe.sha256
+            D:/ks/installer/KritaEX-v0.5-Source.zip
+            D:/ks/installer/KritaEX-v0.5-Source.zip.sha256
+            D:/ks/installer/BUILD-INPUTS.txt
+          if-no-files-found: error
+          compression-level: 0
       # Preserve the candidate for debugging, not as a verified release.
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && steps.build_package.outcome == 'success' && steps.portable_smoke.outcome == 'failure' }}
@@ -160,3 +214,7 @@ jobs:
             D:/ks/version*.log
             D:/ks/portable-audit.json
             D:/ks/build-inputs.txt
+            D:/ks/ccache-stats.txt
+            D:/ks/installer/setup.log
+            D:/ks/installer/uninstall.log
+            D:/ks/installer/installed-version*.log

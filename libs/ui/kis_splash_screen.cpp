@@ -22,6 +22,13 @@
 namespace
 {
 const QString exLogo = QStringLiteral(":/krita-ex-logo.png");
+constexpr int introDurationMs = 250;
+
+qreal introProgress(const QElapsedTimer &clock)
+{
+    const qreal elapsed = clock.isValid() ? clock.elapsed() : introDurationMs;
+    return QEasingCurve(QEasingCurve::OutCubic).valueForProgress(qMin(qreal(1), elapsed / introDurationMs));
+}
 }
 QString KisSplashScreen::Source::description() const
 {
@@ -53,12 +60,17 @@ KisSplashScreen::KisSplashScreen(int height, QWidget *parent, Qt::WindowFlags fl
     setWindowTitle(QStringLiteral("KritaEX")); // window manager metadata, not painted
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    setWindowFlag(Qt::WindowTransparentForInput);
+    if (windowType() == Qt::SplashScreen) {
+        setWindowFlag(Qt::FramelessWindowHint);
+        setWindowFlag(Qt::WindowTransparentForInput);
+        // Qt needs this before native window creation on Windows.
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
     const int shortSide = qBound(160, height * 3 / 5, 360);
-    setFixedSize(shortSide * 4 / 3, shortSide);
+    setFixedSize(shortSide, shortSide);
     m_animationTick.setInterval(16);
     connect(&m_animationTick, &QTimer::timeout, this, [this] {
-        if (!isVisible() || m_animationClock.elapsed() >= 180) {
+        if (!isVisible() || m_animationClock.elapsed() >= introDurationMs) {
             m_animationTick.stop();
         }
         update();
@@ -70,25 +82,19 @@ void KisSplashScreen::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const QRectF area(rect());
-    QLinearGradient background(area.topLeft(), area.bottomRight());
-    background.setColorAt(0, QColor(34, 10, 12));
-    background.setColorAt(0.57, QColor(22, 10, 12));
-    background.setColorAt(1, QColor(50, 9, 14));
-    painter.fillRect(area, background);
-    QRadialGradient glow(area.center(), height() * 0.49);
-    glow.setColorAt(0, QColor(195, 17, 22, 96));
-    glow.setColorAt(1, QColor(195, 17, 22, 0));
-    painter.fillRect(area, glow);
+    if (windowType() == Qt::SplashScreen) {
+        // Clear pixels from the previous frame before the logo changes size.
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(area, Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    }
 
-    const qreal elapsed = m_animationClock.isValid() ? m_animationClock.elapsed() : 180;
-    const qreal intro = QEasingCurve(QEasingCurve::OutCubic).valueForProgress(qMin(qreal(1), elapsed / 180));
-    const qreal scale = 0.93 + 0.07 * intro + 0.09 * m_exitProgress;
-    const qreal side = height() * 0.65 * scale;
+    const qreal intro = m_finishing ? m_introAtExit : introProgress(m_animationClock);
+    const qreal scale = (0.90 + 0.10 * intro) * (1 - 0.22 * m_exitProgress);
+    const qreal side = qMin(width(), height()) * 0.86 * scale;
     QRectF target(0, 0, side, side);
     target.moveCenter(area.center());
-    // A small floor makes the logo visible even on systems that complete
-    // startup before the first animation tick is serviced.
-    painter.setOpacity((0.22 + 0.78 * intro) * (1 - m_exitProgress));
+    painter.setOpacity(intro * (1 - m_exitProgress));
     painter.drawPixmap(target, m_logo, m_logo.rect());
 }
 
@@ -169,6 +175,7 @@ void KisSplashScreen::finishAndDelete()
     if (m_finishing) {
         return;
     }
+    m_introAtExit = introProgress(m_animationClock);
     m_finishing = true;
     m_animationTick.stop();
     if (!isVisible()) {
@@ -184,7 +191,6 @@ void KisSplashScreen::finishAndDelete()
     out->setEasingCurve(QEasingCurve::OutCubic);
     connect(out, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
         m_exitProgress = value.toReal();
-        setWindowOpacity(1 - m_exitProgress);
         update();
     });
     connect(out, &QVariantAnimation::finished, this, [this] {

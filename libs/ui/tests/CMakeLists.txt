@@ -129,6 +129,13 @@ kis_add_test(
     LINK_LIBRARIES kritaui kritalibkis kritatestsdk
     )
 
+kis_add_test(
+    kis_theme_accept_test.cpp "${CMAKE_BINARY_DIR}/krita/krita.qrc"
+    TEST_NAME KisThemeAcceptTest
+    LINK_LIBRARIES kritaui kritatestsdk
+    )
+set_target_properties(KisThemeAcceptTest PROPERTIES AUTORCC ON)
+
 kis_add_test(move_selection_stroke_test.cpp  ../../../sdk/tests/stroke_testing_utils.cpp
         TEST_NAME MoveSelectionStrokeTest
         LINK_LIBRARIES kritadefaulttools_static kritabasicflakes kritaui kritatestsdk

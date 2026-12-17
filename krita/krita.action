@@ -543,10 +543,10 @@
     </Action>
     <Action name="erase_action">
       <icon>draw-eraser</icon>
-      <text>Set eraser mode</text>
+      <text>Toggle dedicated eraser</text>
       <whatsThis/>
-      <toolTip>Set eraser mode</toolTip>
-      <iconText>Set eraser mode</iconText>
+      <toolTip>Switch between the brush and the dedicated eraser</toolTip>
+      <iconText>Dedicated Eraser</iconText>
       <activationFlags>0</activationFlags>
       <activationConditions>0</activationConditions>
       <shortcut>E</shortcut>

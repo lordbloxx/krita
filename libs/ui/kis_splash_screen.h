@@ -55,6 +55,7 @@ private:
     QPixmap m_logo;
     bool m_finishing {false};
     qreal m_exitProgress {0};
+    qreal m_introAtExit {1};
 };
 
 #endif // KIS_SPLASH_SCREEN_H
