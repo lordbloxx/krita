@@ -44,3 +44,13 @@ if(Python_EXECUTABLE)
     add_custom_target(krita_ex_ink_preset ALL DEPENDS "${ex_ink_preset}")
     install(FILES "${ex_ink_preset}" DESTINATION ${KDE_INSTALL_DATADIR}/krita/paintoppresets)
 endif()
+
+
+# The starter tag is additive; keep the user's own Favorites and selections.
+set(ex_ink_tag_entry "")
+if(TARGET krita_ex_ink_preset)
+    set(ex_ink_tag_entry "Krita_EX_Ink.kpp,")
+endif()
+configure_file(Krita_EX_Essentials.tag.in Krita_EX_Essentials.tag @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Krita_EX_Essentials.tag"
+        DESTINATION ${KDE_INSTALL_DATADIR}/krita/paintoppresets)

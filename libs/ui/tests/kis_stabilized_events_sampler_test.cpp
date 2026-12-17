@@ -9,6 +9,7 @@
 #include "kis_stabilized_events_sampler.h"
 #include "kis_paint_information.h"
 #include "../tool/kis_stabilizer_filter.h"
+#include "../tool/kis_pressure_sample.h"
 #include <limits>
 
 void KisStabilizedEventsSamplerTest::test()
@@ -81,6 +82,18 @@ void KisStabilizedEventsSamplerTest::testAdaptiveFilter()
     applyKisStabilizerFilter(degenerate, {}, 1.0, true);
     QCOMPARE(degenerate.pos(), incoming.pos());
     QCOMPARE(degenerate.pressure(), incoming.pressure());
+}
+
+void KisStabilizedEventsSamplerTest::testInvalidPressureSamples()
+{
+    qreal last = 0.0;
+    QCOMPARE(updateKisPressureSample(std::numeric_limits<qreal>::quiet_NaN(), last), qreal(0));
+    QCOMPARE(updateKisPressureSample(0.125, last), qreal(0.125));
+    QCOMPARE(updateKisPressureSample(std::numeric_limits<qreal>::infinity(), last), qreal(0.125));
+    QCOMPARE(updateKisPressureSample(0.75, last), qreal(0.75));
+    QCOMPARE(updateKisPressureSample(-0.1, last), qreal(0));
+    QCOMPARE(updateKisPressureSample(1.1, last), qreal(1));
+    QCOMPARE(updateKisPressureSample(0.0, last), qreal(0));
 }
 
 SIMPLE_TEST_MAIN(KisStabilizedEventsSamplerTest)

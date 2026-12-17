@@ -62,7 +62,12 @@ jobs:
           cmake --install _build || exit /b 1
           set "QT_QPA_PLATFORM=offscreen"
           ctest --test-dir _build --output-on-failure --no-tests=error -R "[Pp]aint_?[Ii]nformation|[Ss]tabiliz" || exit /b 1
-          "%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe" -std=c11 -O2 -Wl,--strip-all -municode -mwindows -static build-tools/windows/krita-ex-launcher.c -luser32 -o "D:\ks\Krita EX.exe" || exit /b 1
+          if not exist "_build\krita\krita.ico" exit /b 1
+          >"_build\krita-ex-launcher.rc" echo 1 ICON "D:/ks/krita/_build/krita/krita.ico"
+          "%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe" -i "_build\krita-ex-launcher.rc" -O coff -o "_build\krita-ex-launcher-icon.o" || exit /b 1
+          "%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe" -std=c11 -O2 -Wl,--strip-all -municode -mwindows -static build-tools/windows/krita-ex-launcher.c "_build\krita-ex-launcher-icon.o" -luser32 -o "D:\ks\Krita EX.exe" || exit /b 1
+          "%LLVM_MINGW%/bin/llvm-readobj.exe" --coff-resources "D:\ks\Krita EX.exe" > "_build\krita-ex-launcher-resources.txt" || exit /b 1
+          findstr /I /C:"GROUP_ICON" "_build\krita-ex-launcher-resources.txt" || exit /b 1
           python -u build-tools/ci-scripts/build-windows-package.py --skip-debug-package || exit /b 1
       - name: Verify portable archive loads independently
         id: portable_smoke
@@ -73,8 +78,10 @@ jobs:
           $packages = @(Get-ChildItem D:\ks\krita\krita-x64-*.zip -File | Where-Object { $_.Name -notlike '*-dbg.zip' })
           if ($packages.Count -ne 1) { throw "Expected exactly one portable ZIP, got $($packages.Count)" }
           python D:\ks\krita\build-tools\ci-scripts\add-krita-ex-launcher.py $packages[0].FullName 'D:\ks\Krita EX.exe'
-          7z t $packages[0].FullName
-          7z x $packages[0].FullName -oD:\ks\smoke -y
+          $optimized = 'D:\ks\Krita-EX-win-x64.zip'
+          python D:\ks\krita\build-tools\ci-scripts\optimize-portable-zip.py $packages[0].FullName $optimized
+          7z t $optimized
+          7z x $optimized -oD:\ks\smoke -y
           $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
           if ($exe.Count -ne 1) { throw 'Expected exactly one packaged krita.exe' }
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -100,9 +107,23 @@ jobs:
           if ($preset.Count -ne 1) { throw 'Expected exactly one bundled Krita EX Ink preset' }
           $theme = @(Get-ChildItem D:\ks\smoke -Filter KritaDarkRose.colors -Recurse -File)
           if ($theme.Count -ne 1) { throw 'Expected exactly one bundled Dark Rose theme' }
-          $dest = 'D:\ks\Krita-EX-win-x64.zip'
-          Copy-Item $packages[0].FullName $dest
-          (Get-FileHash $dest -Algorithm SHA256).Hash | Set-Content "$dest.sha256"
+          $essentials = @(Get-ChildItem D:\ks\smoke -Filter Krita_EX_Essentials.tag -Recurse -File)
+          if ($essentials.Count -ne 1) { throw 'Missing EX Essentials brush category' }
+          # Exercise actual resource/plugin initialization and native-file open/save.
+          [IO.File]::WriteAllBytes('D:\ks\smoke-input.png', [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP8z4AdMOEQH6QSAM1BAQ/oQeJvAAAAAElFTkSuQmCC'))
+          function Test-Export($source, $destination, $label) {
+            $arguments = @('--nosplash', '--export', '--export-filename', $destination, $source)
+            $process = Start-Process -PassThru -FilePath $launcher -ArgumentList $arguments -WorkingDirectory D:\ks -RedirectStandardOutput "D:\ks\version-$label.log" -RedirectStandardError "D:\ks\version-$label-error.log"
+            if (!$process.WaitForExit(120000)) { $process.Kill($true); throw "$label timed out" }
+            if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $destination -PathType Leaf)) { throw "$label failed: $($process.ExitCode)" }
+          }
+          Test-Export 'D:\ks\smoke-input.png' 'D:\ks\smoke-save.kra' 'save-kra'
+          $doc = [IO.Compression.ZipFile]::OpenRead('D:\ks\smoke-save.kra')
+          try { if (!$doc.GetEntry('maindoc.xml')) { throw 'Not a valid KRA document' } } finally { $doc.Dispose() }
+          Test-Export 'D:\ks\smoke-save.kra' 'D:\ks\smoke-reopen.png' 'reopen-kra'
+          $png = [IO.File]::ReadAllBytes('D:\ks\smoke-reopen.png')
+          if ($png.Length -lt 24 -or [Convert]::ToHexString([byte[]]$png[0..7]) -ne '89504E470D0A1A0A' -or [Convert]::ToHexString([byte[]]$png[16..23]) -ne '0000000800000008') { throw 'Reopened canvas has incorrect format or dimensions' }
+          (Get-FileHash $optimized -Algorithm SHA256).Hash | Set-Content "$optimized.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: Krita-EX-win-x64

@@ -12,7 +12,6 @@
 #include <QVector>
 
 class QPixmap;
-class QSvgWidget;
 class QLabel;
 
 #include "kritaui_export.h"
@@ -55,8 +54,8 @@ private:
     QTimer m_timer;
     bool m_displayLinks { false };
     QLabel* m_lblSplash;
-    QSvgWidget *m_brandingSvg;
-    QSvgWidget *m_bannerSvg;
+    QLabel *m_brandingLabel;
+    QLabel *m_bannerLabel;
     QLabel *m_loadingTextLabel;
     QLabel *m_artCreditsLabel;
     QString m_versionHtml;

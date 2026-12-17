@@ -2422,7 +2422,13 @@ void KisConfig::setLineSmoothingScalableDistance(bool value)
 
 qreal KisConfig::lineSmoothingDelayDistance(bool defaultValue) const
 {
-    return (defaultValue ? 50.0 : m_cfg.readEntry("LineSmoothingDelayDistance", 50.0));
+#ifdef Q_OS_WIN
+    // Start drawing sooner without disabling the optional delay guard.
+    const qreal fallback = 12.0;
+#else
+    const qreal fallback = 50.0;
+#endif
+    return defaultValue ? fallback : m_cfg.readEntry("LineSmoothingDelayDistance", fallback);
 }
 
 void KisConfig::setLineSmoothingDelayDistance(qreal value)
@@ -2844,7 +2850,7 @@ void KisConfig::setConvertToImageColorspaceOnImport(bool value)
 int KisConfig::stabilizerSampleSize(bool defaultValue) const
 {
 #ifdef Q_OS_WIN
-    const int defaultSampleSize = 50;
+    const int defaultSampleSize = 25;
 #else
     const int defaultSampleSize = 15;
 #endif

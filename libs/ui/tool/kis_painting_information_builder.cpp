@@ -13,6 +13,7 @@
 
 #include "kis_cubic_curve.h"
 #include "kis_speed_smoother.h"
+#include "kis_pressure_sample.h"
 
 #include <KoCanvasResourceProvider.h>
 #include "kis_canvas_resource_provider.h"
@@ -62,6 +63,7 @@ KisPaintInformation KisPaintingInformationBuilder::startStroke(KoPointerEvent *e
                                                                int timeElapsed,
                                                                const KoCanvasResourceProvider *manager)
 {
+    m_lastValidPressure = 0.0;
     if (manager) {
         m_pressureDisabled = manager->resource(KoCanvasResource::DisablePressure).toBool();
     }
@@ -178,11 +180,12 @@ KisPaintInformation KisPaintingInformationBuilder::hover(const QPointF &imagePoi
 
 qreal KisPaintingInformationBuilder::pressureToCurve(qreal pressure)
 {
-    return KisCubicCurve::interpolateLinear(pressure, m_pressureSamples);
+    return KisCubicCurve::interpolateLinear(updateKisPressureSample(pressure, m_lastValidPressure), m_pressureSamples);
 }
 
 void KisPaintingInformationBuilder::reset()
 {
+    m_lastValidPressure = 0.0;
     m_speedSmoother->clear();
 }
 

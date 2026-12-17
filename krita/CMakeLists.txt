@@ -60,6 +60,9 @@ if (WIN32)
 endif()
 
 if (WIN32)
+    if (BRANDING STREQUAL "default")
+        set(ICON_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/pics/branding/default/256-apps-krita-ex.png")
+    endif()
     set(krita_windows_stub_ICONS_SRCS "")
     ecm_add_app_icon(krita_windows_stub_ICONS_SRCS ICONS ${ICON_SRCS} OUTFILE_BASENAME krita)
 

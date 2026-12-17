@@ -44,6 +44,38 @@
 
 #include "ResourceDebug.h"
 
+namespace {
+const QStringList exCuratedBrushResources = {
+    QStringLiteral("Krita_EX_Essentials.tag"),
+    QStringLiteral("Krita_EX_Ink.kpp"),
+};
+
+void installExCuratedBrushResources(const QString &installation, const QString &profile)
+{
+    const QDir sourceDir(QDir(installation).filePath(QStringLiteral("paintoppresets")));
+    const QDir profileDir(profile);
+    const QString folder = QStringLiteral("paintoppresets");
+    for (const QString &name : exCuratedBrushResources) {
+        const QString source = sourceDir.filePath(name);
+        const QString destination = profileDir.filePath(folder + QLatin1Char('/') + name);
+        const QString marker = profileDir.filePath(QStringLiteral(".krita-ex-initialized-") + name);
+        if (!QFileInfo(source).isFile() || QFileInfo::exists(marker)) {
+            continue;
+        }
+        if (!profileDir.mkpath(folder) || (!QFileInfo::exists(destination) && !QFile::copy(source, destination))) {
+            qWarning() << "Could not install optional Krita EX resource:" << name;
+            continue;
+        }
+        // Keep per-resource state: a later build can add a previously absent preset,
+        // without restoring one the user already removed.
+        QFile markerFile(marker);
+        if (!markerFile.open(QIODevice::WriteOnly | QIODevice::NewOnly) && !QFileInfo::exists(marker)) {
+            qWarning() << "Could not record installation of optional Krita EX resource:" << name;
+        }
+    }
+}
+}
+
 const QString KisResourceLocator::resourceLocationKey {"ResourceDirectory"};
 
 class KisResourceLocator::Private {
@@ -139,6 +171,9 @@ KisResourceLocator::LocatorError KisResourceLocator::initialize(const QString &i
         }
         initializationStatus = InitializationStatus::Initialized;
     }
+
+    installExCuratedBrushResources(installationResourcesLocation, d->resourceLocation);
+
 
     if (!synchronizeDb()) {
         return LocatorError::CannotSynchronizeDb;
@@ -1086,6 +1121,9 @@ KisResourceLocator::LocatorError KisResourceLocator::firstTimeInstallation(Initi
         QDir dir(installationResourcesLocation + '/' + folder + '/');
         if (dir.exists()) {
             Q_FOREACH(const QString &entry, dir.entryList(QDir::Files | QDir::Readable)) {
+                if (folder == QStringLiteral("paintoppresets") && exCuratedBrushResources.contains(entry)) {
+                    continue;
+                }
                 QFile f(dir.canonicalPath() + '/'+ entry);
                 if (!QFileInfo(d->resourceLocation + '/' + folder + '/' + entry).exists()) {
                     if (!f.copy(d->resourceLocation + '/' + folder + '/' + entry)) {

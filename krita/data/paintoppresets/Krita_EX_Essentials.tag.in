@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Tag
+ResourceType=paintoppreset
+Name=EX Essentials
+Name[pt_BR]=Essenciais EX
+Comment=A small starting set for sketching, inking, and erasing
+Comment[pt_BR]=Seleção enxuta para rascunho, arte-final e borracha
+URL=Krita EX Essentials
+Default Resources=@ex_ink_tag_entry@v)_Sketching-3_Leaky.kpp,c)_Pencil-2.kpp,b)_Basic-5_Size_default.kpp,a)_Eraser_Circle.kpp

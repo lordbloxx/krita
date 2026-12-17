@@ -10,6 +10,10 @@ README = (
     '2. Clique duas vezes em Krita EX.exe na pasta extraida.\r\n'
     '   O executavel tambem esta em bin\\krita.exe.\r\n'
     'Nao mova os arquivos para fora da pasta extraida.\r\n'
+    '3. Em Settings > Themes, escolha a cor da interface.\r\n'
+    '4. No seletor de pinceis, escolha Essenciais EX.\r\n\r\n'
+    'Versao experimental, derivada do Krita. Os creditos e licencas originais foram mantidos.\r\n'
+    'Codigo-fonte do fork: https://github.com/lordbloxx/krita/tree/krita-smooth\r\n'
 )
 
 if len(sys.argv) != 3:

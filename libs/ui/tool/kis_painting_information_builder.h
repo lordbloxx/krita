@@ -71,6 +71,7 @@ private:
     QPointF m_startPoint;
     QScopedPointer<KisSpeedSmoother> m_speedSmoother;
     bool m_pressureDisabled;
+    qreal m_lastValidPressure = 0.0;
     int m_maxAllowedSpeedValue = 30;
     qreal m_tiltDirectionOffset = 0;  // [0, 360) degrees
 };

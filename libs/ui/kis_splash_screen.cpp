@@ -15,7 +15,8 @@
 #include <kis_debug.h>
 #include <QFile>
 #include <QWindow>
-#include <QSvgWidget>
+#include <QFont>
+#include <QIcon>
 #include <QVBoxLayout>
 #include <QLabel>
 
@@ -67,9 +68,9 @@ KisSplashScreen::KisSplashScreen(int height, QWidget *parent, Qt::WindowFlags f)
     : QWidget(parent, f)
       , m_versionHtml(qApp->applicationVersion().toHtmlEscaped())
 {
-    setWindowTitle(i18n("Krita"));
+    setWindowTitle(qApp->applicationDisplayName());
 #ifndef Q_OS_MACOS
-    setWindowIcon(KisIconUtils::loadIcon("krita-branding"));
+    setWindowIcon(qApp->windowIcon());
 #endif
 
     setLayout(new QVBoxLayout());
@@ -84,9 +85,11 @@ KisSplashScreen::KisSplashScreen(int height, QWidget *parent, Qt::WindowFlags f)
     m_loadingTextLabel->setAlignment(Qt::AlignRight | Qt::AlignTop);
     addDropShadow(m_loadingTextLabel);
 
-    m_brandingSvg = new QSvgWidget(QStringLiteral(":/krita-branding.svgz"), m_lblSplash);
-    m_bannerSvg = new QSvgWidget(QStringLiteral(":/splash/banner.svg"), m_lblSplash);
-    addDropShadow(m_bannerSvg);
+    m_brandingLabel = new QLabel(m_lblSplash);
+    m_bannerLabel = new QLabel(qApp->applicationDisplayName(), m_lblSplash);
+    m_bannerLabel->setStyleSheet(QStringLiteral("QLabel { color: #fff; background-color: transparent; font-weight: bold; }"));
+    m_bannerLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    addDropShadow(m_bannerLabel);
 
     m_artCreditsLabel = new QLabel(m_lblSplash);
     m_artCreditsLabel->setTextFormat(Qt::PlainText);
@@ -125,17 +128,22 @@ void KisSplashScreen::updateSplashImage(const int height)
     m_lblSplash->setPixmap(img);
 
     // Align banner to top-left with margin.
-    m_bannerSvg->setFixedHeight(bannerHeight);
-    m_bannerSvg->setFixedWidth(bannerHeight * m_bannerSvg->sizeHint().width() / m_bannerSvg->sizeHint().height());
-    m_bannerSvg->move(width - m_bannerSvg->width() - marginRight, marginTop);
+    m_bannerLabel->setFixedHeight(bannerHeight);
+    QFont bannerFont = m_bannerLabel->font();
+    bannerFont.setPixelSize(qMax(12, bannerHeight / 2));
+    bannerFont.setBold(true);
+    m_bannerLabel->setFont(bannerFont);
+    m_bannerLabel->setFixedWidth(m_bannerLabel->sizeHint().width());
+    m_bannerLabel->move(width - m_bannerLabel->width() - marginRight, marginTop);
 
     // Place logo to the left of banner.
-    m_brandingSvg->setFixedSize(bannerHeight, bannerHeight);
-    m_brandingSvg->move(m_bannerSvg->x() - m_brandingSvg->width(), marginTop);
+    m_brandingLabel->setFixedSize(bannerHeight, bannerHeight);
+    m_brandingLabel->setPixmap(qApp->windowIcon().pixmap(bannerHeight, bannerHeight));
+    m_brandingLabel->move(m_bannerLabel->x() - m_brandingLabel->width(), marginTop);
 
     // Place loading text immediately below.
-    m_loadingTextLabel->move(marginRight, m_brandingSvg->geometry().bottom());
-    m_loadingTextLabel->setFixedWidth(m_bannerSvg->geometry().right() - marginRight);
+    m_loadingTextLabel->move(marginRight, m_brandingLabel->geometry().bottom());
+    m_loadingTextLabel->setFixedWidth(m_bannerLabel->geometry().right() - marginRight);
 
     // Place credits text on bottom right with similar margins.
     m_artCreditsLabel->setText(source.artistCredit());

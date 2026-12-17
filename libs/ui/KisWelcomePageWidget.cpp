@@ -11,6 +11,8 @@
 #include <QDesktopServices>
 #include <QMimeData>
 #include <QPixmap>
+#include <QLabel>
+#include <QIcon>
 #include <QMessageBox>
 #include <QTemporaryFile>
 #include <QBuffer>
@@ -119,6 +121,30 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
 {
     setupUi(this);
 
+    // Keep document creation and recent files prominent. The EX fork does not
+    // show the upstream promotional/news column on its welcome screen.
+    auto *exLogo = new QLabel(widgetCenter);
+    exLogo->setPixmap(qApp->windowIcon().pixmap(40, 40));
+    exLogo->setAccessibleName(qApp->applicationDisplayName());
+    horizontalLayout_13->insertWidget(0, exLogo);
+    widgetRight->hide();
+    stkSupport->hide();
+    helpTitleLabel->hide();
+    userManualIcon->hide();
+    supportKritaIcon->hide();
+    kdeIcon->hide();
+    sourceCodeIcon->hide();
+    gettingStartedIcon->hide();
+    userCommunityIcon->hide();
+    kritaWebsiteIcon->hide();
+    manualLink->hide();
+    supportKritaLink->hide();
+    poweredByKDELink->hide();
+    sourceCodeLink->hide();
+    gettingStartedLink->hide();
+    userCommunityLink->hide();
+    kritaWebsiteLink->hide();
+
     // URLs that go to web browser...
     devBuildIcon->setIcon(KisIconUtils::loadIcon("warning"));
     devBuildLabel->setVisible(false);
@@ -178,65 +204,11 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     initDonations();
 #endif
 
-    // We want to enable updates by default, but allow the user the chance to
-    // disable them before making a network connection when they see the option
-    // the first time.
-    bool newsCheckEnabled, newsFirstStartup;
-    {
-        KisConfig cfg(false);
-        newsCheckEnabled = cfg.newsCheckEnabled();
-        newsFirstStartup = cfg.newsFirstStartup();
-        cfg.setNewsFirstStartup(false);
-    }
-
-    m_enableNewsAction->setChecked(newsCheckEnabled);
-    enableNewsBox->setChecked(newsCheckEnabled);
-
-#ifdef ENABLE_UPDATERS
-#ifndef Q_OS_ANDROID
-    // Setup version updater, but do not check for them, unless the user explicitly
-    // wants to check for updates.
-    // * No updater is created for Linux/Steam, Windows/Steam and Windows/Store distributions,
-    // as those stores have their own updating mechanism.
-    // * STEAMAPPID(Windows)/SteamAppId(Linux) environment variable is set when Krita is run from Steam.
-    // The environment variables are not public API.
-    // * MS Store version runs as a package (though we cannot know if it was
-    // installed from the Store or manually with the .msix package)
-#if defined Q_OS_LINUX
-    if (!qEnvironmentVariableIsSet("SteamAppId")) { // do not create updater for linux/steam
-        if (qEnvironmentVariableIsSet("APPIMAGE")) {
-            m_versionUpdater.reset(new KisAppimageUpdater());
-        }
-        // Fall back to the manual updater if the AppImage one doesn't work.
-        if (m_versionUpdater.isNull() || !m_versionUpdater->hasUpdateCapability()) {
-            m_versionUpdater.reset(new KisManualUpdater());
-        }
-    }
-#elif defined Q_OS_WIN
-    if (!KisWindowsPackageUtils::isRunningInPackage() && !qEnvironmentVariableIsSet("STEAMAPPID")) {
- 		m_versionUpdater.reset(new KisManualUpdater());
-        KisUsageLogger::log("Non-store package - creating updater");
-    } else {
-        KisUsageLogger::log("detected appx or steam package - not creating the updater");
-    }
-#else
-	// always create updater for MacOS
-    m_versionUpdater.reset(new KisManualUpdater());
-#endif // Q_OS_*
-	if (!m_versionUpdater.isNull()) {
-		connect(bnVersionUpdate, SIGNAL(clicked()), this, SLOT(slotRunVersionUpdate()));
-		connect(bnErrorDetails, SIGNAL(clicked()), this, SLOT(slotShowUpdaterErrorDetails()));
-		connect(m_versionUpdater.data(), SIGNAL(sigUpdateCheckStateChange(KisUpdaterStatus)),
-				this, SLOT(slotSetUpdateStatus(const KisUpdaterStatus&)));
-	}
-#endif // ifndef Q_OS_ANDROID
-#endif // ENABLE_UPDATERS
-
-    if (newsCheckEnabled && !newsFirstStartup) {
-        slotCheckNews();
-    } else {
-        newsWidget->hide();
-    }
+    // The fork has no upstream update/news service. Avoid background network
+    // requests and misleading offers to install the official app.
+    m_enableNewsAction->setChecked(false);
+    enableNewsBox->setChecked(false);
+    newsWidget->hide();
 
     // Drop area..
     setAcceptDrops(true);
@@ -267,8 +239,6 @@ void KisWelcomePageWidget::setMainWindow(KisMainWindow* mainWin)
 
         slotUpdateThemeColors();
 
-        // allows RSS news items to apply analytics tracking.
-        Q_EMIT newsWidget->setAnalyticsTracking("?" + analyticsString);
 
         KisRecentDocumentsModelWrapper *recentFilesModel = KisRecentDocumentsModelWrapper::instance();
         connect(recentFilesModel, SIGNAL(sigModelIsUpToDate()), this, SLOT(slotRecentFilesModelIsUpToDate()));
@@ -526,21 +496,9 @@ void KisWelcomePageWidget::setupNewsLangSelection(QMenu *newsOptionsMenu)
 
 void KisWelcomePageWidget::showDevVersionHighlight()
 {
-    // always flag development version
-    if (isDevelopmentBuild()) {
-        QString devBuildLabelText = QString("<a style=\"color: " +
-                                           blendedColor.name() +
-                                           " \" href=\"https://docs.krita.org/en/untranslatable_pages/triaging_bugs.html?"
-                                           + analyticsString + "dev-build" + "\">")
-                                  .append(i18n("DEV BUILD")).append("</a>");
-
-        devBuildLabel->setText(devBuildLabelText);
-        devBuildIcon->setVisible(true);
-        devBuildLabel->setVisible(true);
-    } else {
-        devBuildIcon->setVisible(false);
-        devBuildLabel->setVisible(false);
-    }
+    // Experimental status remains visible in About and the version metadata.
+    devBuildIcon->hide();
+    devBuildLabel->hide();
 }
 
 void KisWelcomePageWidget::updateShortcutLink(QToolButton *button, QLabel *label, QAction *action)

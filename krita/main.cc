@@ -23,6 +23,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QOperatingSystemVersion>
+#include <QIcon>
 #include <QPixmap>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -744,6 +745,10 @@ if (!qEnvironmentVariableIsEmpty("KRITA_OPENGL_DEBUG")) {
 
     // this call sets corresponding fields of QApplication as well
     KAboutData::setApplicationData(aboutData);
+    const QIcon exIcon(QStringLiteral(":/krita-ex-logo.png"));
+    if (!exIcon.isNull()) {
+        app.setWindowIcon(exIcon);
+    }
 
     // Note: Qt docs suggest we set organization name, but if we do, we get resource
     // paths of the form of krita/krita, which is weird.

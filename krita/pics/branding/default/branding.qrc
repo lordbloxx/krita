@@ -6,5 +6,6 @@
 <RCC version="1.0">
     <qresource>
         <file alias="krita-branding.svgz">sc-apps-krita.svgz</file>
+        <file alias="krita-ex-logo.png">256-apps-krita-ex.png</file>
     </qresource>
 </RCC>
