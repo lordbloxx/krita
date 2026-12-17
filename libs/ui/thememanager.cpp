@@ -34,10 +34,13 @@
 #include <QAction>
 #include <QMessageBox>
 #include <QColorDialog>
+#include <QPointer>
+#include <QTimer>
+#include <QMap>
 #include <QDir>
 #include <QSaveFile>
-#include <QUuid>
 #include <QWidget>
+#include <QVariant>
 #include <cmath>
 
 // KDE includes
@@ -61,8 +64,82 @@
 namespace Digikam
 {
 
-// ---------------------------------------------------------------
 
+namespace {
+
+const QColor defaultAccent(213, 39, 54);
+
+QColor mixColor(const QColor &from, const QColor &to, qreal amount)
+{
+    const auto interpolate = [amount](int a, int b) {
+        return qRound(a + (b - a) * amount);
+    };
+    return QColor(interpolate(from.red(), to.red()),
+                  interpolate(from.green(), to.green()),
+                  interpolate(from.blue(), to.blue()));
+}
+
+qreal luminance(const QColor &color)
+{
+    const auto linear = [](qreal value) {
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+}
+
+QColor readableText(const QColor &background)
+{
+    return luminance(background) >= 0.1791287847 ? QColor(Qt::black) : QColor(Qt::white);
+}
+
+QPalette exPalette(QPalette palette, const QColor &seed)
+{
+    const QColor ink(22, 19, 21);
+    const QColor window = mixColor(ink, seed, 0.045);
+    const QColor view = mixColor(QColor(27, 24, 26), seed, 0.04);
+    const QColor button = mixColor(QColor(38, 33, 35), seed, 0.07);
+    const QColor border = mixColor(QColor(70, 61, 65), seed, 0.12);
+    const QColor text(248, 241, 243);
+    const QColor muted(183, 169, 175);
+    QColor accent = seed.toRgb();
+    const qreal contrastTarget = 3.0 * (luminance(button) + 0.05) - 0.05;
+    for (int step = 1; step <= 16 && luminance(accent) < contrastTarget; ++step) {
+        accent = mixColor(seed, QColor(Qt::white), step / 16.0);
+    }
+    const QColor link = mixColor(accent, QColor(Qt::white), 0.32);
+    const QColor selectedText = readableText(accent);
+
+    for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        const QColor foreground = group == QPalette::Disabled ? muted : text;
+        palette.setColor(group, QPalette::Window, window);
+        palette.setColor(group, QPalette::WindowText, foreground);
+        palette.setColor(group, QPalette::Base, view);
+        palette.setColor(group, QPalette::AlternateBase, mixColor(view, button, 0.5));
+        palette.setColor(group, QPalette::Text, foreground);
+        palette.setColor(group, QPalette::PlaceholderText, muted);
+        palette.setColor(group, QPalette::Button, button);
+        palette.setColor(group, QPalette::ButtonText, foreground);
+        palette.setColor(group, QPalette::Highlight, accent);
+        palette.setColor(group, QPalette::HighlightedText, selectedText);
+        palette.setColor(group, QPalette::ToolTipBase, button);
+        palette.setColor(group, QPalette::ToolTipText, text);
+        palette.setColor(group, QPalette::Light, mixColor(button, text, 0.26));
+        palette.setColor(group, QPalette::Midlight, mixColor(button, text, 0.16));
+        palette.setColor(group, QPalette::Mid, border);
+        palette.setColor(group, QPalette::Dark, ink);
+        palette.setColor(group, QPalette::Shadow, QColor(11, 9, 11));
+        palette.setColor(group, QPalette::Link, link);
+        palette.setColor(group, QPalette::LinkVisited, link);
+    }
+    return palette;
+}
+
+QColor normalizeSeed(const QColor &color)
+{
+    return QColor(color.red(), color.green(), color.blue());
+}
+
+} // namespace
 
 class ThemeManager::ThemeManagerPriv
 {
@@ -75,7 +152,10 @@ public:
     }
 
     QString                currentThemeName;
-    QMap<QString, QString> themeMap;            // map<theme name, theme config path>
+    QMap<QString, QString> themeMap;
+    QPointer<QColorDialog> colorDialog;
+    QPointer<QMenu> savedThemeMenu;
+    QColor activeAccent;
 
     QActionGroup*          themeMenuActionGroup;
     KActionMenu*           themeMenuAction;
@@ -86,7 +166,7 @@ ThemeManager::ThemeManager(const QString &theme, QObject *parent)
     , d(new ThemeManagerPriv)
 {
     //qDebug() << "Creating theme manager with theme" << theme;
-    d->currentThemeName = theme;
+    d->currentThemeName = theme.isEmpty() ? defaultThemeName() : theme;
     populateThemeMap();
 }
 
@@ -95,42 +175,32 @@ ThemeManager::~ThemeManager()
     delete d;
 }
 
-QString ThemeManager::currentThemeName() const
+QString ThemeManager::defaultThemeName()
 {
-    //qDebug() << "getting current themename";
-    QString themeName;
-    if (d->themeMenuAction && d->themeMenuActionGroup) {
-
-        QAction* action = d->themeMenuActionGroup->checkedAction();
-        if (action) {
-            themeName = action->text().remove('&');
-        }
-
-        //qDebug() << "\tthemename from action" << themeName;
-    }
-    else if (!d->currentThemeName.isEmpty()) {
-
-        //qDebug() << "\tcurrent themename" << d->currentThemeName;
-        themeName = d->currentThemeName;
-    }
-    if (themeName.isEmpty()) {
-        //qDebug() << "\tfallback";
-        themeName = "Krita dark";
-    }
-    //qDebug() << "\tresult" << themeName;
-    return themeName;
+    return QStringLiteral("KritaEX Default");
 }
 
-void ThemeManager::setCurrentTheme(const QString& name)
+QString ThemeManager::currentThemeName() const
 {
-    //qDebug() << "setCurrentTheme();" << d->currentThemeName << "to" << name;
-    d->currentThemeName = name;
+    return d->currentThemeName;
+}
 
-    if (d->themeMenuAction  && d->themeMenuActionGroup) {
-        QList<QAction*> list = d->themeMenuActionGroup->actions();
-        Q_FOREACH (QAction* action, list) {
-            if (action->text().remove('&') == name) {
+void ThemeManager::setCurrentTheme(const QString &name)
+{
+    QString selected = name;
+    if (selected != defaultThemeName() && selected != QStringLiteral("System") && !d->themeMap.contains(selected)) {
+        // Another document window may have saved a scheme since this menu was built.
+        populateThemeMap();
+        if (!d->themeMap.contains(selected)) selected = defaultThemeName();
+        else addSavedThemeAction(selected);
+    }
+
+    d->currentThemeName = selected;
+    if (d->themeMenuActionGroup) {
+        for (QAction *action : d->themeMenuActionGroup->actions()) {
+            if (action->data().toString() == selected) {
                 action->setChecked(true);
+                break;
             }
         }
     }
@@ -139,7 +209,10 @@ void ThemeManager::setCurrentTheme(const QString& name)
 
 void ThemeManager::slotChangePalette()
 {
-    if (currentThemeName() == "System") {
+    if (currentThemeName() == QStringLiteral("System")) {
+        d->activeAccent = QColor();
+        KisIconUtils::clearIconCache();
+        qApp->setProperty("KDE_COLOR_SCHEME_PATH", QVariant());
         qApp->setPalette(QPalette());
         Q_EMIT signalThemeChanged();
         return;
@@ -152,8 +225,22 @@ void ThemeManager::slotChangePalette()
     // PaletteChange event if needed.
     KisIconUtils::clearIconCache();
 
-    QString theme(currentThemeName());
-    QString filename        = d->themeMap.value(theme);
+    const QString theme = currentThemeName();
+    const QString filename = d->themeMap.value(theme);
+    if (theme == defaultThemeName()) {
+        d->activeAccent = defaultAccent;
+    } else {
+        const auto config = KSharedConfig::openConfig(filename);
+        const KConfigGroup metadata(config, "KritaEX");
+        d->activeAccent = QColor(metadata.readEntry("Accent", QString()));
+    }
+    if (d->activeAccent.isValid()) {
+        qApp->setProperty("KDE_COLOR_SCHEME_PATH", filename.isEmpty() ? QVariant() : QVariant(filename));
+        qApp->setPalette(exPalette(qApp->palette(), d->activeAccent));
+        KisConfigNotifier::instance()->notifyColorThemeChanged(filename);
+        Q_EMIT signalThemeChanged();
+        return;
+    }
     KSharedConfigPtr config = KSharedConfig::openConfig(filename);
 
     QPalette palette               = qApp->palette();
@@ -217,106 +304,141 @@ void ThemeManager::populateThemeMenu()
 {
     if (!d->themeMenuAction) return;
 
-    const QString selectedTheme = currentThemeName();
-    d->themeMenuAction->menu()->clear();
+    QMenu *menu = d->themeMenuAction->menu();
+    menu->clear();
     delete d->themeMenuActionGroup;
 
     d->themeMenuActionGroup = new QActionGroup(d->themeMenuAction);
-    connect(d->themeMenuActionGroup, SIGNAL(triggered(QAction*)),
-            this, SLOT(slotChangePalette()));
+    connect(d->themeMenuActionGroup, &QActionGroup::triggered, this, [this](QAction *action) {
+        setCurrentTheme(action->data().toString());
+    });
 
-    QAction * action;
-    QStringList schemeFiles = KoResourcePaths::findAllAssets("data", "color-schemes/*.colors");
-    schemeFiles += KoResourcePaths::findAllAssets("genericdata", "color-schemes/*.colors");
-
-    QMap<QString, QAction*> actionMap;
-    for (int i = 0; i < schemeFiles.size(); ++i) {
-        const QString filename  = schemeFiles.at(i);
-        const QFileInfo info(filename);
-        KSharedConfigPtr config = KSharedConfig::openConfig(filename);
-        QIcon icon = createSchemePreviewIcon(config);
-        KConfigGroup group(config, "General");
-        const QString name = group.readEntry("Name", info.completeBaseName());
-        action = new QAction(name, d->themeMenuActionGroup);
-        action->setIcon(icon);
-        action->setCheckable(true);
-        actionMap.insert(name, action);
-    }
-
-#ifdef Q_OS_MAC
-    // Add a "System" theme, which resets the palette to system colors
-    // It only seems to work as expected on macOS.
-    action = new QAction("System", d->themeMenuActionGroup);
-    action->setCheckable(true);
-    actionMap.insert("System", action);
-#endif
-
-    QMenu *menu = d->themeMenuAction->menu();
     QAction *customize = menu->addAction(i18n("Choose Theme Color…"));
     connect(customize, &QAction::triggered, this, &ThemeManager::customizeColors, Qt::QueuedConnection);
 
-    QMenu *saved = menu->addMenu(i18n("Saved and Classic Themes"));
-    for (auto it = actionMap.cbegin(); it != actionMap.cend(); ++it) {
-        it.value()->setChecked(it.key() == selectedTheme);
-        saved->addAction(it.value());
+    QAction *reset = new QAction(i18n("Restore KritaEX Default Theme"), d->themeMenuActionGroup);
+    reset->setData(defaultThemeName());
+    reset->setCheckable(true);
+    reset->setChecked(currentThemeName() == defaultThemeName());
+    menu->addAction(reset);
+
+    d->savedThemeMenu = menu->addMenu(i18n("Saved and Classic Themes"));
+    for (const QString &name : d->themeMap.keys()) {
+        if (name != defaultThemeName()) addSavedThemeAction(name);
     }
+#ifdef Q_OS_MAC
+    addSavedThemeAction(QStringLiteral("System"));
+#endif
+}
+
+void ThemeManager::addSavedThemeAction(const QString &name)
+{
+    if (!d->savedThemeMenu || !d->themeMenuActionGroup) return;
+    for (QAction *action : d->themeMenuActionGroup->actions()) {
+        if (action->data().toString() == name) return;
+    }
+
+    auto *action = new QAction(name, d->themeMenuActionGroup);
+    action->setData(name);
+    const QString filename = d->themeMap.value(name);
+    if (!filename.isEmpty()) action->setIcon(createSchemePreviewIcon(KSharedConfig::openConfig(filename)));
+    action->setCheckable(true);
+    action->setChecked(currentThemeName() == name);
+    d->savedThemeMenu->addAction(action);
 }
 
 void ThemeManager::customizeColors()
 {
-    QWidget *parent = QApplication::activeWindow();
-    const QColor seed = QColorDialog::getColor(qApp->palette().color(QPalette::Highlight),
-                                               parent, i18n("Choose Theme Color"));
-    if (!seed.isValid()) return;
+    if (d->colorDialog) {
+        d->colorDialog->raise();
+        d->colorDialog->activateWindow();
+        return;
+    }
 
-    const auto linear = [](qreal channel) {
-        return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
-    };
-    const auto luminance = [&](const QColor &color) {
-        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
-    };
-    const auto readableText = [&](const QColor &background) {
-        return luminance(background) >= 0.1791287847 ? QColor(Qt::black) : QColor(Qt::white);
-    };
-    const auto tint = [&](int neutral, qreal amount) {
-        const auto channel = [&](int value) { return qRound(neutral + (value - neutral) * amount); };
-        return QColor(channel(seed.red()), channel(seed.green()), channel(seed.blue()));
-    };
-    const bool light = luminance(seed) >= 0.45;
-    const QColor window = tint(light ? 240 : 29, 0.18);
-    const QColor view = tint(light ? 252 : 20, 0.12);
-    const QColor button = tint(light ? 230 : 44, 0.23);
-    const QColor tooltip = tint(light ? 246 : 35, 0.18);
+    // The menu popup may be closed by the time this queued action executes.
+    // Use the stable owner; avoid native dialogs and nested exec() loops.
+    QWidget *owner = qobject_cast<QWidget *>(parent());
+    if (!owner) return;
+    const QPalette original = qApp->palette();
+    const QColor initial = d->activeAccent.isValid() ? d->activeAccent : original.color(QPalette::Highlight);
+    auto *dialog = new QColorDialog(initial, owner);
+    d->colorDialog = dialog;
+    dialog->setObjectName(QStringLiteral("kritaExThemeColorDialog"));
+    dialog->setWindowTitle(i18n("Choose Theme Color"));
+    dialog->setOption(QColorDialog::DontUseNativeDialog);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::ApplicationModal);
 
+    // Coalesce drag events to one palette update per frame; no writes or
+    // action regeneration during live preview.
+    auto *previewTimer = new QTimer(dialog);
+    previewTimer->setSingleShot(true);
+    previewTimer->setInterval(16);
+    connect(dialog, &QColorDialog::currentColorChanged, previewTimer, [previewTimer](const QColor &) {
+        if (!previewTimer->isActive()) previewTimer->start();
+    });
+    connect(previewTimer, &QTimer::timeout, this, [dialog, original]() {
+        const QColor color = dialog->currentColor();
+        if (color.isValid()) qApp->setPalette(exPalette(original, normalizeSeed(color)));
+    });
+    connect(dialog, &QDialog::finished, this, [this, dialog, previewTimer, original](int result) {
+        previewTimer->stop();
+        const QColor seed = dialog->selectedColor();
+        d->colorDialog.clear();
+        if (result != QDialog::Accepted || !seed.isValid()) {
+            qApp->setPalette(original);
+            return;
+        }
+        if (!saveCustomColors(normalizeSeed(seed))) {
+            qApp->setPalette(original);
+            auto *warning = new QMessageBox(QMessageBox::Warning, i18n("Customize Theme Colors"),
+                                            i18n("Could not save the custom color theme."), QMessageBox::Ok,
+                                            qobject_cast<QWidget *>(parent()));
+            warning->setAttribute(Qt::WA_DeleteOnClose);
+            warning->open();
+        }
+    });
+    dialog->show();
+}
+
+bool ThemeManager::saveCustomColors(const QColor &seed)
+{
+    const QString name = QStringLiteral("KritaEX %1").arg(seed.name());
+    const QDir dir(KoResourcePaths::getAppDataLocation());
+    const QString path = dir.filePath(QStringLiteral("color-schemes/KritaEX-%1.colors").arg(seed.name().mid(1)));
+    const QPalette palette = exPalette(qApp->palette(), seed);
     const auto rgb = [](const QColor &c) {
         return QByteArray::number(c.red()) + ',' + QByteArray::number(c.green()) + ',' + QByteArray::number(c.blue());
     };
-    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const QString name = QStringLiteral("EX %1 (%2)").arg(seed.name(), id.left(8));
-    const QDir dir(KoResourcePaths::getAppDataLocation());
-    const QString path = dir.filePath(QStringLiteral("color-schemes/KritaCustom-%1.colors").arg(id));
-    QByteArray data = "[General]\nName=" + name.toUtf8() + "\nColorScheme=" + name.toUtf8() + '\n';
-    const auto section = [&](const char *role, const QColor &background, const QColor &foreground) {
+
+    // Keep an ordinary KDE .colors file for previews and backwards compatibility.
+    QByteArray data = "[General]\nName=" + name.toUtf8() + "\nColorScheme=" + name.toUtf8()
+                     + "\n\n[KritaEX]\nAccent=" + seed.name().toLatin1() + '\n';
+    const auto section = [&](const char *role, QPalette::ColorRole backgroundRole, QPalette::ColorRole foregroundRole) {
+        const QColor background = palette.color(QPalette::Active, backgroundRole);
+        const QColor foreground = palette.color(QPalette::Active, foregroundRole);
         data += "\n[Colors:" + QByteArray(role) + "]\nBackgroundNormal=" + rgb(background)
              + "\nBackgroundAlternate=" + rgb(background) + "\nForegroundNormal=" + rgb(foreground)
-             + "\nForegroundInactive=" + rgb(foreground) + "\nDecorationFocus=" + rgb(seed)
-             + "\nDecorationHover=" + rgb(seed) + '\n';
+             + "\nForegroundInactive=" + rgb(foreground) + "\nDecorationFocus=" + rgb(palette.highlight().color())
+             + "\nDecorationHover=" + rgb(palette.highlight().color()) + '\n';
     };
-    section("Window", window, readableText(window));
-    section("Complementary", window, readableText(window));
-    section("View", view, readableText(view));
-    section("Button", button, readableText(button));
-    section("Tooltip", tooltip, readableText(tooltip));
-    section("Selection", seed, readableText(seed));
+    section("Window", QPalette::Window, QPalette::WindowText);
+    section("Complementary", QPalette::Window, QPalette::WindowText);
+    section("View", QPalette::Base, QPalette::Text);
+    section("Button", QPalette::Button, QPalette::ButtonText);
+    section("Tooltip", QPalette::ToolTipBase, QPalette::ToolTipText);
+    section("Selection", QPalette::Highlight, QPalette::HighlightedText);
+
     QSaveFile file(path);
     if (!dir.mkpath(QStringLiteral("color-schemes")) || !file.open(QIODevice::WriteOnly)
         || file.write(data) != data.size() || !file.commit()) {
-        QMessageBox::warning(parent, i18n("Customize Theme Colors"), i18n("Could not save the custom color theme."));
-        return;
+        return false;
     }
-    populateThemeMap();
-    populateThemeMenu();
+    if (d->themeMap.contains(name)) KSharedConfig::openConfig(path)->reparseConfiguration();
+    d->themeMap.insert(name, path);
+    addSavedThemeAction(name);
     setCurrentTheme(name);
+    return true;
 }
 
 QPixmap ThemeManager::createSchemePreviewIcon(const KSharedConfigPtr& config)

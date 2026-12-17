@@ -27,6 +27,7 @@
 
 class KisKActionCollection;
 class KActionMenu;
+class QColor;
 
 namespace Digikam
 {
@@ -46,6 +47,7 @@ public:
     explicit ThemeManager(const QString &theme = "", QObject *parent = 0);
     ~ThemeManager() override;
 
+    static QString defaultThemeName();
     QString currentThemeName() const;
     void    setCurrentTheme(const QString& name);
 
@@ -64,6 +66,8 @@ private:
     void    populateThemeMap();
     void    populateThemeMenu();
     void    customizeColors();
+    void    addSavedThemeAction(const QString &name);
+    bool    saveCustomColors(const QColor &seed);
     QPixmap createSchemePreviewIcon(const KSharedConfigPtr& config);
 
 private:
