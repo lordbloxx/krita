@@ -478,6 +478,8 @@ private:
     void customizeTabBar();
 
     void setMainWindowLayoutForCurrentMainWidget(int widgetIndex, bool widgetIndexChanged);
+    bool applyExDrawingWorkspace();
+    void applyCanvasThemePalette(const QPalette &palette);
     void adjustLayoutForWelcomePage();
     void applyActionIconOverridesFromLocalXML();
 

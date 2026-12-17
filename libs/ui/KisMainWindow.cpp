@@ -289,6 +289,8 @@ public:
     KActionMenu *windowMenu {nullptr};
     KActionMenu *documentMenu {nullptr};
     KActionMenu *workspaceMenu {nullptr};
+    QByteArray beforeExDrawingWorkspace;
+    bool exDrawingWorkspacePending {false};
 
     KisKHelpMenu *helpMenu  {nullptr};
 
@@ -435,13 +437,11 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     d->viewManager = new KisViewManager(this, actionCollection());
     KConfigGroup group( KSharedConfig::openConfig(), "theme");
 #ifndef Q_OS_HAIKU
-    const KConfigGroup savedWindow(KSharedConfig::openConfig(), "MainWindow");
-    if (!group.hasKey("Theme") && !savedWindow.hasKey("State") && !savedWindow.hasKey("ko_geometry")) {
-        group.writeEntry("Theme", "Krita Dark Rose");
-    }
-    d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", "Krita dark"), this);
+    d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", Digikam::ThemeManager::defaultThemeName()), this);
 #endif
     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");
+    d->exDrawingWorkspacePending = !d->windowStateConfig.hasKey("State")
+        && !d->windowStateConfig.hasKey("ko_geometry");
 
     setStandardToolBarMenuEnabled(true);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
@@ -978,25 +978,30 @@ void KisMainWindow::slotPreferences()
     }
 }
 
+void KisMainWindow::applyCanvasThemePalette(const QPalette &palette)
+{
+    if (d->mdiArea) {
+        d->mdiArea->setPalette(palette);
+        for (int i=0; i<d->mdiArea->subWindowList().size(); i++) {
+            QMdiSubWindow *window = d->mdiArea->subWindowList().at(i);
+            if (window) {
+                window->setPalette(palette);
+                KisView *view = qobject_cast<KisView*>(window->widget());
+                if (view) {
+                    view->slotThemeChanged(palette);
+                }
+            }
+        }
+    }
+}
+
 void KisMainWindow::updateTheme()
 {
     // reload action icons!
     Q_FOREACH (QAction *action, actionCollection()->actions()) {
         KisIconUtils::updateIcon(action);
     }
-    if (d->mdiArea) {
-        d->mdiArea->setPalette(qApp->palette());
-        for (int i=0; i<d->mdiArea->subWindowList().size(); i++) {
-            QMdiSubWindow *window = d->mdiArea->subWindowList().at(i);
-            if (window) {
-                window->setPalette(qApp->palette());
-                KisView *view = qobject_cast<KisView*>(window->widget());
-                if (view) {
-                    view->slotThemeChanged(qApp->palette());
-                }
-            }
-        }
-    }
+    applyCanvasThemePalette(qApp->palette());
 
     customizeTabBar();
 
@@ -1024,6 +1029,7 @@ void KisMainWindow::slotThemeChanged()
 
     // save theme changes instantly
     group.writeEntry("Theme", d->themeManager->currentThemeName());
+    group.sync();
 #endif
     updateTheme();
 
@@ -1782,6 +1788,10 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
     }
     else {
         setAutoSaveSettings(d->windowStateConfig, false);
+        if (d->exDrawingWorkspacePending) {
+            d->exDrawingWorkspacePending = false;
+            applyExDrawingWorkspace();
+        }
         statusBar()->setVisible(KisConfig(true).showStatusBar());
     }
 
@@ -2773,6 +2783,50 @@ void KisMainWindow::windowFocused()
 }
 
 
+bool KisMainWindow::applyExDrawingWorkspace()
+{
+    auto *tools = dockWidget(QStringLiteral("ToolBox"));
+    auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"));
+    auto *layers = dockWidget(QStringLiteral("KisLayerBox"));
+    auto *presets = dockWidget(QStringLiteral("KritaExBrushStrip"));
+    auto *palette = dockWidget(QStringLiteral("PaletteDocker"));
+
+    if (!tools || !colors || !layers || !presets ||
+        !tools->isAreaAllowed(Qt::LeftDockWidgetArea) ||
+        !colors->isAreaAllowed(Qt::RightDockWidgetArea) ||
+        !layers->isAreaAllowed(Qt::RightDockWidgetArea) ||
+        !presets->isAreaAllowed(Qt::BottomDockWidgetArea)) {
+        return false; // Missing plugins must not leave a partially changed workspace.
+    }
+
+    const bool usePalette = palette && palette->isAreaAllowed(Qt::RightDockWidgetArea);
+    for (QDockWidget *dock : dockWidgets()) {
+        if (dock && dock != tools && dock != colors && dock != layers && dock != presets
+            && (!usePalette || dock != palette)) {
+            // The remaining dockers retain their state and can be reopened from Settings.
+            dock->hide();
+        }
+    }
+
+    const auto placeDock = [this](QDockWidget *dock, Qt::DockWidgetArea area) {
+        dock->setFloating(false);
+        removeDockWidget(dock);
+        addDockWidget(area, dock);
+        dock->show();
+    };
+    placeDock(tools, Qt::LeftDockWidgetArea);
+    placeDock(colors, Qt::RightDockWidgetArea);
+    placeDock(layers, Qt::RightDockWidgetArea);
+    splitDockWidget(colors, layers, Qt::Vertical);
+    if (usePalette) {
+        placeDock(palette, Qt::RightDockWidgetArea);
+        tabifyDockWidget(colors, palette);
+        colors->raise();
+    }
+    placeDock(presets, Qt::BottomDockWidgetArea);
+    return true;
+}
+
 void KisMainWindow::updateWindowMenu()
 {
     QMenu *menu = d->windowMenu->menu();
@@ -2810,6 +2864,26 @@ void KisMainWindow::updateWindowMenu()
     menu->addAction(d->workspaceMenu);
     QMenu *workspaceMenu = d->workspaceMenu->menu();
     workspaceMenu->clear();
+    QAction *exWorkspace = workspaceMenu->addAction(i18nc("@action:inmenu", "KritaEX Drawing Workspace"));
+    exWorkspace->setEnabled(d->widgetStack && d->widgetStack->currentIndex() == 1);
+    connect(exWorkspace, &QAction::triggered, this, [this] {
+        if (!d->widgetStack || d->widgetStack->currentIndex() != 1) return;
+        const QByteArray before = saveState();
+        if (applyExDrawingWorkspace() && d->beforeExDrawingWorkspace.isEmpty()) {
+            d->beforeExDrawingWorkspace = before;
+        }
+        updateWindowMenu();
+    }, Qt::QueuedConnection);
+    QAction *restoreExWorkspace = workspaceMenu->addAction(i18nc("@action:inmenu", "Restore Layout Before KritaEX Workspace"));
+    restoreExWorkspace->setEnabled(!d->beforeExDrawingWorkspace.isEmpty() && d->widgetStack && d->widgetStack->currentIndex() == 1);
+    connect(restoreExWorkspace, &QAction::triggered, this, [this] {
+        if (d->widgetStack && d->widgetStack->currentIndex() == 1 && !d->beforeExDrawingWorkspace.isEmpty()
+            && restoreWorkspaceState(d->beforeExDrawingWorkspace)) {
+            d->beforeExDrawingWorkspace.clear();
+            updateWindowMenu();
+        }
+    }, Qt::QueuedConnection);
+    workspaceMenu->addSeparator();
     KisResourceModel resourceModel(ResourceType::Workspaces);
     KisResourceIterator resourceIterator(&resourceModel);
     KisMainWindow *m_this = this;
@@ -2995,7 +3069,7 @@ void KisMainWindow::configChanged()
 
     KConfigGroup group( KSharedConfig::openConfig(), "theme");
 #ifndef Q_OS_HAIKU
-    d->themeManager->setCurrentTheme(group.readEntry("Theme", "Krita dark"));
+    d->themeManager->setCurrentTheme(group.readEntry("Theme", Digikam::ThemeManager::defaultThemeName()));
 #endif
     d->actionManager()->updateGUI();
 
@@ -3192,6 +3266,15 @@ void KisMainWindow::createActions()
     d->themeManager->setThemeMenuAction(new KActionMenu(i18nc("@action:inmenu", "&Themes"), this));
     d->themeManager->registerThemeActions(actionCollection());
     connect(d->themeManager, SIGNAL(signalThemeChanged()), this, SLOT(slotThemeChanged()), Qt::QueuedConnection);
+    connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, this, [] {
+        // Document views have explicit palettes, so they do not inherit a temporary app palette.
+        const QPalette palette = qApp->palette();
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *window = qobject_cast<KisMainWindow *>(widget)) {
+                window->applyCanvasThemePalette(palette);
+            }
+        }
+    });
     connect(this, SIGNAL(themeChanged()), d->welcomePage, SLOT(slotUpdateThemeColors()), Qt::UniqueConnection);
 #endif
     d->toggleDockers = actionManager->createAction("view_toggledockers");

@@ -377,9 +377,12 @@ void ThemeManager::customizeColors()
     connect(dialog, &QColorDialog::currentColorChanged, previewTimer, [previewTimer](const QColor &) {
         if (!previewTimer->isActive()) previewTimer->start();
     });
-    connect(previewTimer, &QTimer::timeout, this, [dialog, original]() {
+    connect(previewTimer, &QTimer::timeout, this, [this, dialog, original]() {
         const QColor color = dialog->currentColor();
-        if (color.isValid()) qApp->setPalette(exPalette(original, normalizeSeed(color)));
+        if (color.isValid()) {
+            qApp->setPalette(exPalette(original, normalizeSeed(color)));
+            Q_EMIT signalThemePreviewChanged();
+        }
     });
     connect(dialog, &QDialog::finished, this, [this, dialog, previewTimer, original](int result) {
         previewTimer->stop();
@@ -387,10 +390,12 @@ void ThemeManager::customizeColors()
         d->colorDialog.clear();
         if (result != QDialog::Accepted || !seed.isValid()) {
             qApp->setPalette(original);
+            Q_EMIT signalThemePreviewChanged();
             return;
         }
         if (!saveCustomColors(normalizeSeed(seed))) {
             qApp->setPalette(original);
+            Q_EMIT signalThemePreviewChanged();
             auto *warning = new QMessageBox(QMessageBox::Warning, i18n("Customize Theme Colors"),
                                             i18n("Could not save the custom color theme."), QMessageBox::Ok,
                                             qobject_cast<QWidget *>(parent()));

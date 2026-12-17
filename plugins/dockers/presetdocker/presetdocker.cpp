@@ -6,6 +6,7 @@
 
 #include "presetdocker.h"
 #include "presetdocker_dock.h"
+#include "kis_ex_brush_strip.h"
 
 #include <kpluginfactory.h>
 
@@ -48,10 +49,23 @@ private:
 };
 
 
+class KisExBrushStripFactory final : public KoDockFactoryBase
+{
+public:
+    QString id() const override { return QStringLiteral("KritaExBrushStrip"); }
+    Qt::DockWidgetArea defaultDockWidgetArea() const override { return Qt::BottomDockWidgetArea; }
+    DockPosition defaultDockPosition() const override { return DockMinimized; }
+    QDockWidget *createDockWidget() override
+    {
+        return new KisExBrushStrip();
+    }
+};
+
 PresetDockerPlugin::PresetDockerPlugin(QObject *parent, const QVariantList &)
     : QObject(parent)
 {
     KoDockRegistry::instance()->add(new PresetDockerDockFactory());
+    KoDockRegistry::instance()->add(new KisExBrushStripFactory());
 }
 
 PresetDockerPlugin::~PresetDockerPlugin()

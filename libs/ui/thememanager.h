@@ -57,6 +57,7 @@ public:
 Q_SIGNALS:
 
     void signalThemeChanged();
+    void signalThemePreviewChanged();
 
 private Q_SLOTS:
 
