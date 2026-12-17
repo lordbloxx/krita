@@ -28,3 +28,19 @@ install( FILES
     Sketch.tag
     Textures.tag
 DESTINATION  ${KDE_INSTALL_DATADIR}/krita/paintoppresets)
+
+# Only needs the existing build-host interpreter and its standard library.
+if(Python_EXECUTABLE)
+    set(ex_ink_source "${CMAKE_CURRENT_SOURCE_DIR}/b)_Basic-5_Size_default.kpp")
+    set(ex_ink_generator "${CMAKE_CURRENT_SOURCE_DIR}/generate_krita_ex_ink.py")
+    set(ex_ink_preset "${CMAKE_CURRENT_BINARY_DIR}/Krita_EX_Ink.kpp")
+    add_custom_command(
+        OUTPUT "${ex_ink_preset}"
+        COMMAND "${Python_EXECUTABLE}" "${ex_ink_generator}" "${ex_ink_source}" "${ex_ink_preset}"
+        DEPENDS "${ex_ink_generator}" "${ex_ink_source}"
+        COMMENT "Generating Krita EX Ink brush preset"
+        VERBATIM
+    )
+    add_custom_target(krita_ex_ink_preset ALL DEPENDS "${ex_ink_preset}")
+    install(FILES "${ex_ink_preset}" DESTINATION ${KDE_INSTALL_DATADIR}/krita/paintoppresets)
+endif()

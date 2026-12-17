@@ -435,6 +435,10 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     d->viewManager = new KisViewManager(this, actionCollection());
     KConfigGroup group( KSharedConfig::openConfig(), "theme");
 #ifndef Q_OS_HAIKU
+    const KConfigGroup savedWindow(KSharedConfig::openConfig(), "MainWindow");
+    if (!group.hasKey("Theme") && !savedWindow.hasKey("State") && !savedWindow.hasKey("ko_geometry")) {
+        group.writeEntry("Theme", "Krita Dark Rose");
+    }
     d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", "Krita dark"), this);
 #endif
     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");

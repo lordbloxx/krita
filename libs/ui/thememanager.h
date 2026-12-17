@@ -63,6 +63,7 @@ private Q_SLOTS:
 private:
     void    populateThemeMap();
     void    populateThemeMenu();
+    void    customizeColors();
     QPixmap createSchemePreviewIcon(const KSharedConfigPtr& config);
 
 private:

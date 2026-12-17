@@ -37,7 +37,7 @@ public:
 KisAboutApplication::KisAboutApplication(QWidget *parent)
     : KoDialog(parent)
 {
-    setWindowTitle(i18n("About Krita"));
+    setWindowTitle(i18n("About %1", KAboutData::applicationData().displayName()));
     setButtons(KoDialog::Close);
 
     WdgAboutApplication *wdgTab = new WdgAboutApplication(this);
@@ -78,6 +78,10 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
     lblLinks->setOpenExternalLinks(true);
 
     wdgTab->aboutTab->layout()->addWidget(splash);
+    QLabel *forkInfo = new QLabel(i18n("Krita EX is an unofficial fork of Krita."), wdgTab->aboutTab);
+    forkInfo->setTextFormat(Qt::PlainText);
+    forkInfo->setWordWrap(true);
+    wdgTab->aboutTab->layout()->addWidget(forkInfo);
     wdgTab->aboutTab->layout()->addWidget(lblLinks);
 
     QString authors = i18n("<html>"

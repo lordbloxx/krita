@@ -33,6 +33,16 @@
 #include <QDebug>
 #include <QAction>
 #include <QMessageBox>
+#include <QColorDialog>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFormLayout>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QUuid>
+#include <QWidget>
+#include <cmath>
 
 // KDE includes
 
@@ -254,6 +264,95 @@ void ThemeManager::populateThemeMenu()
         }
         d->themeMenuAction->addAction(actionMap.value(name));
     }
+    d->themeMenuAction->menu()->addSeparator();
+    QAction *customize = d->themeMenuAction->menu()->addAction(i18n("Customize Colors…"));
+    connect(customize, &QAction::triggered, this, &ThemeManager::customizeColors, Qt::QueuedConnection);
+}
+
+void ThemeManager::customizeColors()
+{
+    QWidget *parent = QApplication::activeWindow();
+    const QPalette current = qApp->palette();
+    struct Field { QString label; QColor color; };
+    Field window {i18n("Panels and menus"), current.color(QPalette::Window)};
+    Field view {i18n("Lists and text fields"), current.color(QPalette::Base)};
+    Field button {i18n("Buttons"), current.color(QPalette::Button)};
+    Field text {i18n("Text"), current.color(QPalette::WindowText)};
+    Field accent {i18n("Accent and selection"), current.color(QPalette::Highlight)};
+
+    QDialog dialog(parent);
+    dialog.setWindowTitle(i18n("Customize Theme Colors"));
+    auto *form = new QFormLayout(&dialog);
+    for (Field *field : {&window, &view, &button, &text, &accent}) {
+        auto *pick = new QPushButton(field->color.name(), &dialog);
+        form->addRow(field->label, pick);
+        connect(pick, &QPushButton::clicked, &dialog, [pick, field, &dialog] {
+            const QColor color = QColorDialog::getColor(field->color, &dialog, field->label);
+            if (color.isValid()) {
+                field->color = color;
+                pick->setText(color.name());
+            }
+        });
+    }
+
+    const auto linear = [](qreal channel) {
+        return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    const auto luminance = [&](const QColor &c) {
+        return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
+    };
+    auto *actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(actions);
+    connect(actions, &QDialogButtonBox::accepted, &dialog, [&] {
+        const qreal foreground = luminance(text.color);
+        for (const Field *field : {&window, &view, &button}) {
+            const qreal background = luminance(field->color);
+            const qreal contrast = (qMax(foreground, background) + 0.05)
+                / (qMin(foreground, background) + 0.05);
+            if (contrast < 4.5) {
+                if (QMessageBox::warning(&dialog, i18n("Low Text Contrast"),
+                        i18n("Text may be hard to read on some of these colors. Save anyway?"),
+                        QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save) {
+                    return;
+                }
+                break;
+            }
+        }
+        dialog.accept();
+    });
+    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const auto rgb = [](const QColor &c) {
+        return QByteArray::number(c.red()) + ',' + QByteArray::number(c.green()) + ',' + QByteArray::number(c.blue());
+    };
+    const QColor selectedText = luminance(accent.color) > 0.179 ? QColor(Qt::black) : QColor(Qt::white);
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString name = QStringLiteral("Custom Colors ") + id.left(8);
+    const QDir dir(KoResourcePaths::getAppDataLocation());
+    const QString path = dir.filePath(QStringLiteral("color-schemes/KritaCustom-%1.colors").arg(id));
+    QByteArray data = "[General]\nName=" + name.toUtf8() + "\nColorScheme=" + name.toUtf8() + '\n';
+    const auto section = [&](const char *role, const QColor &background, const QColor &foreground) {
+        data += "\n[Colors:" + QByteArray(role) + "]\nBackgroundNormal=" + rgb(background)
+             + "\nBackgroundAlternate=" + rgb(background) + "\nForegroundNormal=" + rgb(foreground)
+             + "\nForegroundInactive=" + rgb(foreground) + "\nDecorationFocus=" + rgb(accent.color)
+             + "\nDecorationHover=" + rgb(accent.color) + '\n';
+    };
+    section("Window", window.color, text.color);
+    section("Complementary", window.color, text.color);
+    section("View", view.color, text.color);
+    section("Button", button.color, text.color);
+    section("Tooltip", view.color, text.color);
+    section("Selection", accent.color, selectedText);
+    QSaveFile file(path);
+    if (!dir.mkpath(QStringLiteral("color-schemes")) || !file.open(QIODevice::WriteOnly)
+        || file.write(data) != data.size() || !file.commit()) {
+        QMessageBox::warning(parent, i18n("Customize Theme Colors"), i18n("Could not save the custom color theme."));
+        return;
+    }
+    populateThemeMap();
+    populateThemeMenu();
+    setCurrentTheme(name);
 }
 
 QPixmap ThemeManager::createSchemePreviewIcon(const KSharedConfigPtr& config)
