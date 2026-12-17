@@ -34,7 +34,7 @@ jobs:
           if ((Get-FileHash $z[0].FullName).Hash -ne '5f8d28667b5d82d7f99e803bbacaccf7025e7190ae848cf8a188f7b37fb6e63e') { throw 'Candidate inner SHA mismatch' }
           Invoke-WebRequest https://github.com/mstorsjo/llvm-mingw/releases/download/20251118/llvm-mingw-20251118-ucrt-x86_64.zip -OutFile "$t\llvm.zip"
           7z x "$t\llvm.zip" "-o$t\llvm" -y
-          & "$t\llvm\llvm-mingw-20251118-ucrt-x86_64\bin\x86_64-w64-mingw32-clang.exe" -std=c11 -O2 -Wl,--strip-all -municode -mwindows -static build-tools/windows/krita-ex-launcher.c -luser32 -o "$t\Krita EX.exe"
+          & "$t\llvm\llvm-mingw-20251118-ucrt-x86_64\bin\x86_64-w64-mingw32-clang.exe" -std=c11 -O2 '-Wl,--strip-all' -municode -mwindows -static build-tools/windows/krita-ex-launcher.c -luser32 -o "$t\Krita EX.exe"
           7z t $z[0].FullName
           7z x $z[0].FullName "-o$t\portable" -y
           $bins = @(Get-ChildItem "$t\portable" -Filter 'krita.exe' -Recurse -File | Where-Object { $_.Directory.Name -eq 'bin' })
