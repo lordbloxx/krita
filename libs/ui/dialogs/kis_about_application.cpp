@@ -45,7 +45,7 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
     KisSplashScreen *splash = new KisSplashScreen(320, this, Qt::Widget);
 
     wdgTab->aboutTab->layout()->addWidget(splash);
-    QLabel *forkInfo = new QLabel(i18n("Krita EX is an unofficial, experimental fork of Krita."), wdgTab->aboutTab);
+    QLabel *forkInfo = new QLabel(i18n("KritaEX is an unofficial, experimental fork of Krita."), wdgTab->aboutTab);
     forkInfo->setTextFormat(Qt::PlainText);
     forkInfo->setWordWrap(true);
     wdgTab->aboutTab->layout()->addWidget(forkInfo);

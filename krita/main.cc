@@ -735,9 +735,9 @@ if (!qEnvironmentVariableIsEmpty("KRITA_OPENGL_DEBUG")) {
     /// Initialize application info, it will be used by both, Qt and
     /// DrKonqi of the host system
     KAboutData aboutData("krita",
-                            i18n("Krita EX"),
+                            i18n("KritaEX"),
                             KritaVersionWrapper::versionString(true),
-                            i18n("Krita EX is an unofficial fork of the Krita digital art studio."),
+                            i18n("KritaEX is an unofficial fork of the Krita digital art studio."),
                             KAboutLicense::GPL,
                             i18nc("@info:credit", "© 1999–2026 The Krita Developers"));
     aboutData.setHomepage(QStringLiteral("https://krita.org"));

@@ -13,7 +13,7 @@ static wchar_t command[32768];
 static int launch_error(const wchar_t *message, const wchar_t *args, DWORD error)
 {
     if (!args || !*args) {
-        MessageBoxW(NULL, message, L"Krita EX", MB_OK | MB_ICONERROR);
+        MessageBoxW(NULL, message, L"KritaEX", MB_OK | MB_ICONERROR);
     }
     return error ? (int)error : 1;
 }
@@ -38,10 +38,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     (void)show;
     DWORD n = GetModuleFileNameW(NULL, directory, ARRAYSIZE(directory));
     if (!n || n >= ARRAYSIZE(directory)) {
-        return launch_error(L"O caminho do Krita EX nao pode ser lido.", args, ERROR_FILENAME_EXCED_RANGE);
+        return launch_error(L"O caminho do KritaEX nao pode ser lido.", args, ERROR_FILENAME_EXCED_RANGE);
     }
     wchar_t *last = wcsrchr(directory, L'\\');
-    if (!last) return launch_error(L"Pasta do Krita EX nao encontrada.", args, ERROR_PATH_NOT_FOUND);
+    if (!last) return launch_error(L"Pasta do KritaEX nao encontrada.", args, ERROR_PATH_NOT_FOUND);
     size_t root = (size_t)(last - directory);
     size_t app_len = root + ARRAYSIZE(suffix) - 1;
     size_t args_len = args ? wcslen(args) : 0;

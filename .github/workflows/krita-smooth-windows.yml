@@ -1,4 +1,4 @@
-name: Krita EX Windows x64
+name: KritaEX Windows x64
 on:
   push:
     branches: [krita-ex-autumn]
@@ -41,6 +41,11 @@ jobs:
           Set-Location D:\ks\krita
           git clone --depth 1 --branch master https://invent.kde.org/packaging/krita-deps-management.git
           git clone --depth 1 https://invent.kde.org/packaging/krita-ci-utilities.git krita-deps-management/ci-utilities
+          @(
+            "KritaEX=$env:GITHUB_SHA"
+            "KritaDepsManagement=$(git -C krita-deps-management rev-parse HEAD)"
+            "KritaCIUtilities=$(git -C krita-deps-management/ci-utilities rev-parse HEAD)"
+          ) | Set-Content D:\ks\build-inputs.txt
           python -m venv PythonEnv
           .\PythonEnv\Scripts\python -m pip install -r krita-deps-management/requirements.txt -r krita-deps-management/ci-utilities/requirements-windows.txt
           .\PythonEnv\Scripts\python krita-deps-management/tools/setup-env.py --full-krita-env -v PythonEnv -p D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin -p D:\ks\llvm-mingw-20251118-ucrt-x86_64\x86_64-w64-mingw32\bin -p D:\ks\cmake-3.31.12-windows-x86_64\bin -p D:\ks\ninja
@@ -65,8 +70,8 @@ jobs:
           if not exist "_build\krita\krita.ico" exit /b 1
           >"_build\krita-ex-launcher.rc" echo 1 ICON "D:/ks/krita/_build/krita/krita.ico"
           "%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe" -i "_build\krita-ex-launcher.rc" -O coff -o "_build\krita-ex-launcher-icon.o" || exit /b 1
-          "%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe" -std=c11 -O2 -Wl,--strip-all -municode -mwindows -static build-tools/windows/krita-ex-launcher.c "_build\krita-ex-launcher-icon.o" -luser32 -o "D:\ks\Krita EX.exe" || exit /b 1
-          "%LLVM_MINGW%/bin/llvm-readobj.exe" --coff-resources "D:\ks\Krita EX.exe" > "_build\krita-ex-launcher-resources.txt" || exit /b 1
+          "%LLVM_MINGW%/bin/x86_64-w64-mingw32-clang.exe" -std=c11 -O2 -Wl,--strip-all -municode -mwindows -static build-tools/windows/krita-ex-launcher.c "_build\krita-ex-launcher-icon.o" -luser32 -o "D:\ks\KritaEX.exe" || exit /b 1
+          "%LLVM_MINGW%/bin/llvm-readobj.exe" --coff-resources "D:\ks\KritaEX.exe" > "_build\krita-ex-launcher-resources.txt" || exit /b 1
           findstr /I /C:"GROUP_ICON" "_build\krita-ex-launcher-resources.txt" || exit /b 1
           python -u build-tools/ci-scripts/build-windows-package.py --skip-debug-package || exit /b 1
       - name: Verify portable archive loads independently
@@ -77,9 +82,10 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $packages = @(Get-ChildItem D:\ks\krita\krita-x64-*.zip -File | Where-Object { $_.Name -notlike '*-dbg.zip' })
           if ($packages.Count -ne 1) { throw "Expected exactly one portable ZIP, got $($packages.Count)" }
-          python D:\ks\krita\build-tools\ci-scripts\add-krita-ex-launcher.py $packages[0].FullName 'D:\ks\Krita EX.exe'
+          python D:\ks\krita\build-tools\ci-scripts\add-krita-ex-launcher.py $packages[0].FullName 'D:\ks\KritaEX.exe'
           $optimized = 'D:\ks\Krita-EX-win-x64.zip'
           python D:\ks\krita\build-tools\ci-scripts\optimize-portable-zip.py $packages[0].FullName $optimized
+          python D:\ks\krita\build-tools\ci-scripts\audit-portable-zip.py $optimized D:\ks\portable-audit.json
           7z t $optimized
           7z x $optimized -oD:\ks\smoke -y
           $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
@@ -97,7 +103,9 @@ jobs:
             Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=$smokeStart} -ErrorAction SilentlyContinue | Where-Object Message -Match 'krita\.exe' | Format-List -Property TimeCreated,Id,ProviderName,Message | Out-File D:\ks\version-crash.log
             throw "Packaged Krita returned $($p.ExitCode)"
           }
-          $launcher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'Krita EX.exe'
+          $launcher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'KritaEX.exe'
+          $legacyLauncher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'Krita EX.exe'
+          if (Test-Path -LiteralPath $legacyLauncher) { throw 'Unexpected legacy launcher' }
           if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Missing root launcher' }
           $l = Start-Process -PassThru -FilePath $launcher -ArgumentList '--version' -WorkingDirectory D:\ks -RedirectStandardOutput D:\ks\version-launcher.log -RedirectStandardError D:\ks\version-launcher-error.log
           if (!$l.WaitForExit(60000)) { $l.Kill($true); throw 'Root launcher timed out' }
@@ -150,3 +158,5 @@ jobs:
             D:/ks/krita/_build/CMakeFiles/CMakeConfigureLog.yaml
             D:/ks/krita/_build/Testing/Temporary/LastTest.log
             D:/ks/version*.log
+            D:/ks/portable-audit.json
+            D:/ks/build-inputs.txt
