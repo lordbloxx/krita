@@ -53,7 +53,6 @@ class KisExBrushStripFactory final : public KoDockFactoryBase
 {
 public:
     QString id() const override { return QStringLiteral("KritaExBrushStrip"); }
-    Qt::DockWidgetArea defaultDockWidgetArea() const override { return Qt::BottomDockWidgetArea; }
     DockPosition defaultDockPosition() const override { return DockMinimized; }
     QDockWidget *createDockWidget() override
     {
