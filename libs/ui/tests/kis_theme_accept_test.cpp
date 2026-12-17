@@ -8,12 +8,14 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTest>
 
 #include <kactioncollection.h>
 #include <kconfiggroup.h>
 #include <ksharedconfig.h>
 
+#include "KisApplication.h"
 #include "KisMainWindow.h"
 #include "KisDocument.h"
 #include "KisView.h"
@@ -34,7 +36,6 @@ private Q_SLOTS:
 #ifdef Q_OS_HAIKU
         QSKIP("The Themes menu is not supported on Haiku.");
 #else
-        Q_INIT_RESOURCE(krita);
         KisConfig(false).disableOpenGL(); // CI must not depend on driver capabilities.
 
         QPointer<KisMainWindow> window(KisPart::instance()->createMainWindow());
@@ -113,5 +114,25 @@ private Q_SLOTS:
     }
 };
 
-KISTEST_MAIN(KisThemeAcceptTest)
+// KISTEST_MAIN constructs a plain QApplication. KisInputManager requires the
+// real KisApplication (its platform modifier mapper), even before a view opens.
+int main(int argc, char *argv[])
+{
+    qputenv("LANGUAGE", "en");
+    qputenv("QT_LOGGING_RULES", "");
+    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+    QStandardPaths::setTestModeEnabled(true);
+    KisSynchronizedConnectionBase::setAutoModeForUnittestsEnabled(true);
+    qputenv("EXTRA_RESOURCE_DIRS", QByteArray(KRITA_RESOURCE_DIRS_FOR_TESTS));
+    qputenv("KRITA_PLUGIN_PATH", QByteArray(KRITA_PLUGINS_DIR_FOR_TESTS));
+
+    Q_INIT_RESOURCE(krita);
+    KisApplication app(QStringLiteral("org.krita.KritaEX.ThemeAcceptTest"), argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi, true);
+    QTEST_DISABLE_KEYPAD_NAVIGATION
+    registerResources();
+    KisThemeAcceptTest test;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&test, argc, argv);
+}
 #include "kis_theme_accept_test.moc"

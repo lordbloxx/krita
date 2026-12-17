@@ -103,7 +103,7 @@ jobs:
           findstr /I /C:"GROUP_ICON" "_build\krita-ex-launcher-resources.txt" || exit /b 1
           python -u build-tools/ci-scripts/build-windows-package.py --skip-debug-package || exit /b 1
       - name: Save updated compiler cache
-        if: steps.ccache_restore.outputs.cache-hit != 'true'
+        if: ${{ always() && !cancelled() && steps.kde_dependencies.outcome == 'success' && steps.ccache_restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
