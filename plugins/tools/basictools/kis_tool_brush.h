@@ -24,7 +24,6 @@
 #include <KoIcon.h>
 
 class QCheckBox;
-class QComboBox;
 class QLabel;
 
 class KisKActionCollection;
@@ -117,7 +116,7 @@ Q_SIGNALS:
 private:
     void addSmoothingAction(int enumId, const QString &id);
 
-    QComboBox *m_cmbSmoothingType {0};
+    QCheckBox *m_chkCorrector {nullptr};
 
     QCheckBox *m_chkAssistant {0};
     KisSliderSpinBox *m_sliderMagnetism {0};

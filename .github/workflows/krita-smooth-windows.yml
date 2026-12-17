@@ -1,16 +1,16 @@
 name: Krita EX Windows x64
 on:
   push:
-    branches: [krita-smooth]
+    branches: [krita-ex-autumn]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: krita-smooth-windows
+  group: krita-ex-autumn-windows
   cancel-in-progress: true
 jobs:
   portable:
-    if: github.ref == 'refs/heads/krita-smooth' && !contains(github.event.head_commit.message, '[launcher-retest-121f897]')
+    if: github.ref == 'refs/heads/krita-ex-autumn'
     runs-on: windows-2025
     timeout-minutes: 330
     steps:

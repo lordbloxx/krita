@@ -11,7 +11,7 @@
 #include <kis_icon.h>
 
 #include <QCheckBox>
-#include <QComboBox>
+#include <QSignalBlocker>
 
 #include <klocalizedstring.h>
 #include <QAction>
@@ -63,10 +63,7 @@ KisToolBrush::KisToolBrush(KoCanvasBase * canvas)
     connect(this, SIGNAL(smoothingTypeChanged()), this, SLOT(resetCursorStyle()));
 
     addSmoothingAction(KisSmoothingOptions::NO_SMOOTHING, "set_no_brush_smoothing");
-    addSmoothingAction(KisSmoothingOptions::SIMPLE_SMOOTHING, "set_simple_brush_smoothing");
     addSmoothingAction(KisSmoothingOptions::WEIGHTED_SMOOTHING, "set_weighted_brush_smoothing");
-    addSmoothingAction(KisSmoothingOptions::STABILIZER, "set_stabilizer_brush_smoothing");
-    addSmoothingAction(KisSmoothingOptions::PIXEL_PERFECT, "set_pixel_perfect_smoothing");
 }
 
 KisToolBrush::~KisToolBrush()
@@ -125,99 +122,32 @@ qreal KisToolBrush::smoothnessFactor() const
 
 void KisToolBrush::slotSetSmoothingType(int index)
 {
-    /**
-     * The slot can also be called from smoothing-type-switching
-     * action that would mean the combo box will not be synchronized
-     */
-    if (m_cmbSmoothingType->currentIndex() != index) {
-        m_cmbSmoothingType->setCurrentIndex(index);
+    const bool enabled = index != KisSmoothingOptions::NO_SMOOTHING;
+    if (!m_chkCorrector) {
+        smoothingOptions()->setSmoothingType(enabled ? KisSmoothingOptions::WEIGHTED_SMOOTHING
+                                                    : KisSmoothingOptions::NO_SMOOTHING);
+        Q_EMIT smoothingTypeChanged();
+        return;
     }
-
-    switch (index) {
-    case KisSmoothingOptions::NO_SMOOTHING:
-        smoothingOptions()->setSmoothingType(KisSmoothingOptions::NO_SMOOTHING);
-        m_lblSmoothnessDistanceWeightedMin->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMin->setVisible(false);
-        m_lblSmoothnessDistanceWeightedMax->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMax->setVisible(false);
-        m_lblSmoothnessDistanceStabilizer->setVisible(false);
-        m_sliderSmoothnessDistanceStabilizer->setVisible(false);
-        m_distanceWeightedAspectButton->setVisible(false);
-        showControl(m_sliderTailAggressiveness, false);
-        showControl(m_chkSmoothPressure, false);
-        showControl(m_chkUseScalableDistance, false);
-        showControl(m_sliderDelayDistance, false);
-        showControl(m_chkFinishStabilizedCurve, false);
-        showControl(m_chkStabilizeSensors, false);
-        break;
-    case KisSmoothingOptions::SIMPLE_SMOOTHING:
-        smoothingOptions()->setSmoothingType(KisSmoothingOptions::SIMPLE_SMOOTHING);
-        m_lblSmoothnessDistanceWeightedMin->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMin->setVisible(false);
-        m_lblSmoothnessDistanceWeightedMax->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMax->setVisible(false);
-        m_lblSmoothnessDistanceStabilizer->setVisible(false);
-        m_sliderSmoothnessDistanceStabilizer->setVisible(false);
-        m_distanceWeightedAspectButton->setVisible(false);
-        showControl(m_sliderTailAggressiveness, false);
-        showControl(m_chkSmoothPressure, false);
-        showControl(m_chkUseScalableDistance, false);
-        showControl(m_sliderDelayDistance, false);
-        showControl(m_chkFinishStabilizedCurve, false);
-        showControl(m_chkStabilizeSensors, false);
-        break;
-    case KisSmoothingOptions::WEIGHTED_SMOOTHING:
-        smoothingOptions()->setSmoothingType(KisSmoothingOptions::WEIGHTED_SMOOTHING);
-        m_lblSmoothnessDistanceStabilizer->setVisible(false);
-        m_sliderSmoothnessDistanceStabilizer->setVisible(false);
-        m_lblSmoothnessDistanceWeightedMin->setVisible(true);
-        m_sliderSmoothnessDistanceWeightedMin->setVisible(true);
-        m_lblSmoothnessDistanceWeightedMax->setVisible(true);
-        m_sliderSmoothnessDistanceWeightedMax->setVisible(true);
-        m_distanceWeightedAspectButton->setVisible(true);
-        showControl(m_sliderTailAggressiveness, true);
-        showControl(m_chkSmoothPressure, true);
-        showControl(m_chkUseScalableDistance, true);
-        showControl(m_sliderDelayDistance, false);
-        showControl(m_chkFinishStabilizedCurve, false);
-        showControl(m_chkStabilizeSensors, false);
-        break;
-    case KisSmoothingOptions::STABILIZER:
-        smoothingOptions()->setSmoothingType(KisSmoothingOptions::STABILIZER);
-        m_lblSmoothnessDistanceWeightedMin->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMin->setVisible(false);
-        m_lblSmoothnessDistanceWeightedMax->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMax->setVisible(false);
-        m_distanceWeightedAspectButton->setVisible(false);
-        m_lblSmoothnessDistanceStabilizer->setVisible(true);
-        m_sliderSmoothnessDistanceStabilizer->setVisible(true);
-        showControl(m_sliderTailAggressiveness, false);
-        showControl(m_chkSmoothPressure, false);
-        showControl(m_sliderDelayDistance, true);
-        showControl(m_chkFinishStabilizedCurve, true);
-        showControl(m_chkStabilizeSensors, true);
-
-        // scalable distance option is disabled due to bug 421314
-        showControl(m_chkUseScalableDistance, false);
-        break;
-    case KisSmoothingOptions::PIXEL_PERFECT:
-    default:
-        smoothingOptions()->setSmoothingType(KisSmoothingOptions::PIXEL_PERFECT);
-        m_lblSmoothnessDistanceWeightedMin->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMin->setVisible(false);
-        m_lblSmoothnessDistanceWeightedMax->setVisible(false);
-        m_sliderSmoothnessDistanceWeightedMax->setVisible(false);
-        m_lblSmoothnessDistanceStabilizer->setVisible(false);
-        m_sliderSmoothnessDistanceStabilizer->setVisible(false);
-        m_distanceWeightedAspectButton->setVisible(false);
-        showControl(m_sliderTailAggressiveness, false);
-        showControl(m_chkSmoothPressure, false);
-        showControl(m_chkUseScalableDistance, false);
-        showControl(m_sliderDelayDistance, false);
-        showControl(m_chkFinishStabilizedCurve, false);
-        showControl(m_chkStabilizeSensors, false);
+    {
+        const QSignalBlocker blocker(m_chkCorrector);
+        m_chkCorrector->setChecked(enabled);
     }
-
+    smoothingOptions()->setSmoothingType(enabled ? KisSmoothingOptions::WEIGHTED_SMOOTHING
+                                                : KisSmoothingOptions::NO_SMOOTHING);
+    m_lblSmoothnessDistanceWeightedMin->setVisible(enabled);
+    m_sliderSmoothnessDistanceWeightedMin->setVisible(enabled);
+    m_lblSmoothnessDistanceWeightedMax->setVisible(enabled);
+    m_sliderSmoothnessDistanceWeightedMax->setVisible(enabled);
+    m_distanceWeightedAspectButton->setVisible(enabled);
+    showControl(m_sliderTailAggressiveness, enabled);
+    showControl(m_chkSmoothPressure, enabled);
+    showControl(m_chkUseScalableDistance, enabled);
+    m_lblSmoothnessDistanceStabilizer->setVisible(false);
+    m_sliderSmoothnessDistanceStabilizer->setVisible(false);
+    showControl(m_sliderDelayDistance, false);
+    showControl(m_chkFinishStabilizedCurve, false);
+    showControl(m_chkStabilizeSensors, false);
     Q_EMIT smoothingTypeChanged();
 }
 
@@ -345,8 +275,6 @@ bool KisToolBrush::stabilizeSensors() const
 
 void KisToolBrush::updateSettingsViews()
 {
-    m_cmbSmoothingType->setCurrentIndex(smoothingOptions()->smoothingType());
-
     m_sliderSmoothnessDistanceWeightedMin->setValue(smoothingOptions()->smoothnessDistanceWeightedMin());
     m_sliderSmoothnessDistanceWeightedMax->setValue(smoothingOptions()->smoothnessDistanceWeightedMax());
     m_sliderSmoothnessDistanceStabilizer->setValue(smoothingOptions()->smoothnessDistanceStabilizer());
@@ -355,7 +283,7 @@ void KisToolBrush::updateSettingsViews()
     m_sliderTailAggressiveness->setValue(smoothingOptions()->tailAggressiveness());
     m_chkSmoothPressure->setChecked(smoothingOptions()->smoothPressure());
     m_chkUseScalableDistance->setChecked(smoothingOptions()->useScalableDistance());
-    m_cmbSmoothingType->setCurrentIndex((int)smoothingOptions()->smoothingType());
+    slotSetSmoothingType(smoothingOptions()->smoothingType());
     m_chkStabilizeSensors->setChecked(smoothingOptions()->stabilizeSensors());
 
     Q_EMIT smoothnessQualityChanged();
@@ -383,15 +311,13 @@ QWidget * KisToolBrush::createOptionWidget()
     optionsWidget->layout()->addWidget(specialSpacer);
 
     // Line smoothing configuration
-    m_cmbSmoothingType = new QComboBox(optionsWidget);
-    m_cmbSmoothingType->addItems(QStringList()
-                                 << i18nc("@item:inlistbox Brush Smoothing", "None")
-                                 << i18nc("@item:inlistbox Brush Smoothing", "Basic")
-                                 << i18nc("@item:inlistbox Brush Smoothing", "Weighted")
-                                 << i18nc("@item:inlistbox Brush Smoothing", "Stabilizer")
-                                 << i18nc("@item:inlistbox Brush Smoothing", "Pixel"));
-    connect(m_cmbSmoothingType, SIGNAL(currentIndexChanged(int)), this, SLOT(slotSetSmoothingType(int)));
-    addOptionWidgetOption(m_cmbSmoothingType, new QLabel(i18n("Brush Smoothing:"), optionsWidget));
+    m_chkCorrector = new QCheckBox(i18nc("@option:check Brush smoothing", "CORRETOR"), optionsWidget);
+    m_chkCorrector->setToolTip(i18n("Toggle weighted brush smoothing without changing its settings."));
+    connect(m_chkCorrector, &QCheckBox::toggled, this, [this](bool checked) {
+        slotSetSmoothingType(checked ? KisSmoothingOptions::WEIGHTED_SMOOTHING
+                                     : KisSmoothingOptions::NO_SMOOTHING);
+    });
+    addOptionWidgetOption(m_chkCorrector);
 
     // Smoothness Distance
     m_sliderSmoothnessDistanceWeightedMin = new KisDoubleSliderSpinBox(optionsWidget);
@@ -465,7 +391,7 @@ QWidget * KisToolBrush::createOptionWidget()
     m_chkFinishStabilizedCurve = new QCheckBox(optionsWidget);
     connect(m_chkFinishStabilizedCurve, SIGNAL(toggled(bool)), this, SLOT(setFinishStabilizedCurve(bool)));
     m_chkFinishStabilizedCurve->setChecked(smoothingOptions()->finishStabilizedCurve());
-    m_chkFinishStabilizedCurve->setMinimumHeight(m_cmbSmoothingType->sizeHint().height()-3);
+    m_chkFinishStabilizedCurve->setMinimumHeight(m_chkCorrector->sizeHint().height()-3);
 
     // Delay Distance for Stabilizer
     QWidget* delayWidget = new QWidget(optionsWidget);
@@ -499,7 +425,7 @@ QWidget * KisToolBrush::createOptionWidget()
     m_chkStabilizeSensors = new QCheckBox(optionsWidget);
     connect(m_chkStabilizeSensors, SIGNAL(toggled(bool)), this, SLOT(setStabilizeSensors(bool)));
     m_chkStabilizeSensors->setChecked(smoothingOptions()->stabilizeSensors());
-    m_chkStabilizeSensors->setMinimumHeight(m_cmbSmoothingType->sizeHint().height()-3);
+    m_chkStabilizeSensors->setMinimumHeight(m_chkCorrector->sizeHint().height()-3);
     addOptionWidgetOption(m_chkStabilizeSensors, new QLabel(i18n("Stabilize Sensors:"), optionsWidget));
 
     m_sliderTailAggressiveness = new KisDoubleSliderSpinBox(optionsWidget);
@@ -511,14 +437,14 @@ QWidget * KisToolBrush::createOptionWidget()
     addOptionWidgetOption(m_sliderTailAggressiveness, new QLabel(i18n("Stroke Ending:"), optionsWidget));
 
     m_chkSmoothPressure = new QCheckBox(optionsWidget);
-    m_chkSmoothPressure->setMinimumHeight(m_cmbSmoothingType->sizeHint().height()-3);
+    m_chkSmoothPressure->setMinimumHeight(m_chkCorrector->sizeHint().height()-3);
     m_chkSmoothPressure->setChecked(smoothingOptions()->smoothPressure());
     connect(m_chkSmoothPressure, SIGNAL(toggled(bool)), this, SLOT(setSmoothPressure(bool)));
     addOptionWidgetOption(m_chkSmoothPressure, new QLabel(QString("%1:").arg(i18n("Smooth Pressure")), optionsWidget));
 
     m_chkUseScalableDistance = new QCheckBox(optionsWidget);
     m_chkUseScalableDistance->setChecked(smoothingOptions()->useScalableDistance());
-    m_chkUseScalableDistance->setMinimumHeight(m_cmbSmoothingType->sizeHint().height()-3);
+    m_chkUseScalableDistance->setMinimumHeight(m_chkCorrector->sizeHint().height()-3);
     m_chkUseScalableDistance->setToolTip(i18nc("@info:tooltip",
                                                "Scalable distance takes zoom level "
                                                "into account and makes the distance "

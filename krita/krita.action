@@ -834,40 +834,20 @@
     </Action>
     <Action name="set_weighted_brush_smoothing">
       <icon>smoothing-weighted</icon>
-      <text>Brush Smoothing: Weighted</text>
+      <text>CORRETOR: On</text>
       <whatsThis/>
-      <toolTip>Brush Smoothing: Weighted</toolTip>
-      <iconText>Brush Smoothing: Weighted</iconText>
+      <toolTip>CORRETOR: On</toolTip>
+      <iconText>CORRETOR: On</iconText>
       <shortcut/>
       <isCheckable>false</isCheckable>
       <statusTip/>
     </Action>
     <Action name="set_no_brush_smoothing">
       <icon>smoothing-no</icon>
-      <text>Brush Smoothing: Disabled</text>
+      <text>CORRETOR: Off</text>
       <whatsThis/>
-      <toolTip>Brush Smoothing: Disabled</toolTip>
-      <iconText>Brush Smoothing: Disabled</iconText>
-      <shortcut/>
-      <isCheckable>false</isCheckable>
-      <statusTip/>
-    </Action>
-    <Action name="set_pixel_perfect_smoothing">
-      <icon>smoothing-pixel</icon>
-      <text>Brush Smoothing: Pixel</text>
-      <whatsThis/>
-      <toolTip>Brush Smoothing: Pixel</toolTip>
-      <iconText>Brush Smoothing: Pixel</iconText>
-      <shortcut/>
-      <isCheckable>false</isCheckable>
-      <statusTip/>
-    </Action>
-    <Action name="set_stabilizer_brush_smoothing">
-      <icon>smoothing-stabilizer</icon>
-      <text>Brush Smoothing: Stabilizer</text>
-      <whatsThis/>
-      <toolTip>Brush Smoothing: Stabilizer</toolTip>
-      <iconText>Brush Smoothing: Stabilizer</iconText>
+      <toolTip>CORRETOR: Off</toolTip>
+      <iconText>CORRETOR: Off</iconText>
       <shortcut/>
       <isCheckable>false</isCheckable>
       <statusTip/>
@@ -881,16 +861,6 @@
       <activationFlags>0</activationFlags>
       <activationConditions>0</activationConditions>
       <shortcut>[</shortcut>
-      <isCheckable>false</isCheckable>
-      <statusTip/>
-    </Action>
-    <Action name="set_simple_brush_smoothing">
-      <icon>smoothing-basic</icon>
-      <text>Brush Smoothing: Basic</text>
-      <whatsThis/>
-      <toolTip>Brush Smoothing: Basic</toolTip>
-      <iconText>Brush Smoothing: Basic</iconText>
-      <shortcut/>
       <isCheckable>false</isCheckable>
       <statusTip/>
     </Action>
