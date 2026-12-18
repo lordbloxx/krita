@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QColorDialog>
+#include <QFile>
 #include <QDialogButtonBox>
 #include <QMenu>
 #include <QPointer>
@@ -26,6 +27,19 @@
 #include <KoColorSpaceRegistry.h>
 #include "KisPart.h"
 
+namespace {
+void startupCheckpoint(const char *message)
+{
+    const auto path = qEnvironmentVariable("KRITAEX_THEME_TEST_BOOT_LOG");
+    if (path.isEmpty()) return;
+    QFile log(path);
+    if (log.open(QIODevice::Append | QIODevice::Text)) {
+        log.write(message);
+        log.write("\n");
+    }
+}
+}
+
 class KisThemeAcceptTest : public QObject
 {
     Q_OBJECT
@@ -40,12 +54,12 @@ private Q_SLOTS:
         // resource discovery and the blank workspace, before touching the UI.
         auto *app = qobject_cast<KisApplication *>(qApp);
         QVERIFY(app);
-        qInfo("Starting the installed Krita application");
+        startupCheckpoint("Starting the installed Krita application");
         QVERIFY(app->start(KisApplicationArguments(*app)));
         QPointer<KisMainWindow> window(KisPart::instance()->currentMainwindow());
         QVERIFY(window);
         QTRY_VERIFY(window->isVisible());
-        qInfo("Validating welcome screen and creating a document");
+        startupCheckpoint("Validating welcome screen and creating a document");
         const auto welcome = window->findChild<KisWelcomePageWidget *>();
         QVERIFY(welcome);
         QTRY_VERIFY(welcome->isVisible());
@@ -59,7 +73,7 @@ private Q_SLOTS:
         QTRY_VERIFY(!welcome->isVisible());
         QTRY_COMPARE(window->activeView(), view);
 
-        qInfo("Opening the Themes menu with the canvas active");
+        startupCheckpoint("Opening the Themes menu with the canvas active");
         auto *themeAction = window->actionCollection()->action(QStringLiteral("theme_menu"));
         QVERIFY(themeAction && themeAction->menu());
         const auto actions = themeAction->menu()->actions();
@@ -131,11 +145,15 @@ int main(int argc, char *argv[])
     int appArgc = 1;
     char *appArgv[] = {argv[0], nullptr};
 
+    startupCheckpoint("main: before Qt resources");
     Q_INIT_RESOURCE(krita);
+    startupCheckpoint("main: before KisApplication");
     KisApplication app(QStringLiteral("org.krita.KritaEX.ThemeAcceptTest"), appArgc, appArgv);
+    startupCheckpoint("main: after KisApplication");
     app.setApplicationName(QStringLiteral("krita"));
     KisConfig(false).disableOpenGL(); // CI must not depend on the video driver.
     KisThemeAcceptTest test;
+    startupCheckpoint("main: entering Qt test");
     return QTest::qExec(&test, argc, argv);
 }
 #include "kis_theme_accept_test.moc"
