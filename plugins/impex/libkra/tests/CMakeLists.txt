@@ -11,4 +11,5 @@ kis_add_test(
 
 # Exercise stage boundaries without requiring the rest of the KRA saver suite.
 add_test(NAME KritaEXOffstagePaint
-         COMMAND kis_kra_saver_test testOffstagePaintRoundTripAndPngBounds)
+         COMMAND kis_kra_saver_test -o "${CMAKE_BINARY_DIR}/KritaEXOffstagePaint.log,txt"
+                 testOffstagePaintRoundTripAndPngBounds)

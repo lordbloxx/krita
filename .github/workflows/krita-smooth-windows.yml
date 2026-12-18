@@ -89,7 +89,7 @@ jobs:
           type D:\ks\ccache-stats.txt
           cmake --install _build || exit /b 1
           set "QT_QPA_PLATFORM=offscreen"
-          ctest --test-dir _build --output-on-failure --no-tests=error -R "[Pp]aint_?[Ii]nformation|[Ss]tabiliz|^KritaEXOffstagePaint$" || exit /b 1
+          ctest --test-dir _build --output-on-failure --no-tests=error -R "[Pp]aint_?[Ii]nformation|[Ss]tabiliz|^KritaEXOffstagePaint$" || (type "_build\KritaEXOffstagePaint.log" & exit /b 1)
           if not exist "_build\krita\krita.ico" exit /b 1
           >"_build\krita-ex-launcher.rc" echo 1 ICON "D:/ks/krita/_build/krita/krita.ico"
           "%LLVM_MINGW%/bin/x86_64-w64-mingw32-windres.exe" -i "_build\krita-ex-launcher.rc" -O coff -o "_build\krita-ex-launcher-icon.o" || exit /b 1
@@ -275,6 +275,7 @@ jobs:
           path: |
             D:/ks/krita/_build/CMakeFiles/CMakeConfigureLog.yaml
             D:/ks/krita/_build/Testing/Temporary/LastTest.log
+            D:/ks/krita/_build/KritaEXOffstagePaint.log
             D:/ks/version*.log
             D:/ks/portable-audit.json
             D:/ks/build-inputs.txt
