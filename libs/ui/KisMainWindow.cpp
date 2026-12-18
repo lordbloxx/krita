@@ -2958,11 +2958,13 @@ bool KisMainWindow::applyExDrawingWorkspace()
         // EX has its own document actions and brush controls. Avoid stacking the
         // stock toolbar on top, but keep it available through Settings > Toolbars
         // and as part of the saved layout when leaving this workspace.
-        if (auto *legacy = findChild<QToolBar *>(QStringLiteral("mainToolBar"))) {
-            legacy->hide();
-            if (QAction *toggle = actionCollection()->action(legacy->objectName())) {
-                const QSignalBlocker blocker(toggle);
-                toggle->setChecked(false);
+        for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff"}) {
+            if (auto *legacy = findChild<QToolBar *>(QString::fromLatin1(name))) {
+                legacy->hide();
+                if (QAction *toggle = actionCollection()->action(legacy->objectName())) {
+                    const QSignalBlocker blocker(toggle);
+                    toggle->setChecked(false);
+                }
             }
         }
         // Give the color wheel an initial share of the sidebar instead of the

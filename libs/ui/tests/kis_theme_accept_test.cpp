@@ -148,9 +148,11 @@ private Q_SLOTS:
         QVERIFY(carousel);
         QTRY_VERIFY(carousel->isVisible());
         QCOMPARE(window->dockWidgetArea(carousel), Qt::BottomDockWidgetArea);
-        auto *legacyToolbar = window->findChild<QToolBar *>(QStringLiteral("mainToolBar"));
-        QVERIFY(legacyToolbar);
-        QTRY_VERIFY(legacyToolbar->isHidden());
+        for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff"}) {
+            auto *legacyToolbar = window->findChild<QToolBar *>(QString::fromLatin1(name));
+            QVERIFY2(legacyToolbar, name);
+            QTRY_VERIFY(legacyToolbar->isHidden());
+        }
         auto *exToolbar = window->findChild<QToolBar *>(QStringLiteral("KritaEXChrome"));
         QVERIFY(exToolbar && exToolbar->isVisible());
         auto *toggle = carousel->findChild<QToolButton *>(QStringLiteral("KritaExBrushCarouselToggle"));

@@ -216,6 +216,11 @@ jobs:
           # Only unit tests use the offscreen platform; the packaged app uses its normal Windows platform.
           $env:QT_QPA_PLATFORM = 'windows'
           $env:QT_DEBUG_PLUGINS = '1'
+          # Verify the archived runtime with a fresh profile, independent of QtTest's
+          # configuration and resource cache. Keep it for both round-trip processes.
+          $env:APPDATA = 'D:\ks\portable-profile\Roaming'
+          $env:LOCALAPPDATA = 'D:\ks\portable-profile\Local'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA | Out-Null
           $smokeStart = Get-Date
           $p = Start-Process -PassThru -FilePath $exe[0].FullName -ArgumentList '--version' -WorkingDirectory $exe[0].DirectoryName -RedirectStandardOutput D:\ks\version.log -RedirectStandardError D:\ks\version-error.log
           if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Packaged Krita timed out' }
@@ -243,7 +248,16 @@ jobs:
           function Test-Export($source, $destination, $label) {
             $arguments = @('--nosplash', '--export', '--export-filename', $destination, $source)
             $process = Start-Process -PassThru -FilePath $launcher -ArgumentList $arguments -WorkingDirectory D:\ks -RedirectStandardOutput "D:\ks\version-$label.log" -RedirectStandardError "D:\ks\version-$label-error.log"
-            if (!$process.WaitForExit(120000)) { $process.Kill($true); throw "$label timed out" }
+            if (!$process.WaitForExit(120000)) {
+              try {
+                Get-Process -Name 'KritaEX','krita' -ErrorAction SilentlyContinue |
+                  Format-List Id,ProcessName,MainWindowTitle,MainWindowHandle,Responding |
+                  Out-File "D:\ks\version-$label-process.log"
+              } finally {
+                if (!$process.HasExited) { $process.Kill($true) }
+              }
+              throw "$label timed out"
+            }
             if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $destination -PathType Leaf)) { throw "$label failed: $($process.ExitCode)" }
           }
           Test-Export 'D:\ks\smoke-input.png' 'D:\ks\smoke-save.kra' 'save-kra'
