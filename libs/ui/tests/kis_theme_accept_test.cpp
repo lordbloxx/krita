@@ -12,6 +12,11 @@
 #include <QStandardPaths>
 #include <QTest>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <cstdio>
+#endif
+
 #include <kactioncollection.h>
 #include <kconfiggroup.h>
 #include <ksharedconfig.h>
@@ -38,6 +43,27 @@ void startupCheckpoint(const char *message)
         log.write("\n");
     }
 }
+#ifdef Q_OS_WIN
+// QtTest's stripped stack can report the nearest exported function rather than
+// the crashing one. Emit a relocatable address for offline symbol lookup.
+LONG CALLBACK logAccessViolation(EXCEPTION_POINTERS *info)
+{
+    const auto *record = info->ExceptionRecord;
+    if (record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    MEMORY_BASIC_INFORMATION region = {};
+    if (VirtualQuery(record->ExceptionAddress, &region, sizeof(region)) && region.AllocationBase) {
+        char module[MAX_PATH] = {};
+        if (GetModuleFileNameA(static_cast<HMODULE>(region.AllocationBase), module, MAX_PATH)) {
+            const auto rva = reinterpret_cast<ULONG_PTR>(record->ExceptionAddress)
+                - reinterpret_cast<ULONG_PTR>(region.AllocationBase);
+            std::fprintf(stderr, "Native theme fault: %s + 0x%llx\n", module,
+                         static_cast<unsigned long long>(rva));
+            std::fflush(stderr);
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 }
 
 class KisThemeAcceptTest : public QObject
@@ -80,8 +106,10 @@ private Q_SLOTS:
         QVERIFY(actions.size() >= 2);
 
         KConfigGroup group(KSharedConfig::openConfig(), "theme");
+        startupCheckpoint("Triggering restore-default action on the active canvas");
         actions.at(1)->trigger(); // Restore the KritaEX default before the test.
         QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+        startupCheckpoint("Default theme persisted; preparing picker");
         const QPalette original = qApp->palette();
 
         QSignalSpy themeChanged(window.data(), &KisMainWindow::themeChanged);
@@ -92,11 +120,14 @@ private Q_SLOTS:
         const QColor requested(QStringLiteral("#27a6ed"));
 
         actions.constFirst()->trigger(); // Same menu action used by the application.
+        startupCheckpoint("Waiting for color picker to open");
         QTRY_VERIFY(picker() && picker()->isVisible());
+        startupCheckpoint("Picker visible; checking live preview");
         QPointer<QColorDialog> dialog(picker());
         dialog->setCurrentColor(requested);
         QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), requested);
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+        startupCheckpoint("Canceling preview using Escape");
         QTest::keyClick(dialog.data(), Qt::Key_Escape);
         QTRY_VERIFY(dialog.isNull());
         QTRY_COMPARE(qApp->palette(), original);
@@ -108,6 +139,7 @@ private Q_SLOTS:
         dialog->setCurrentColor(requested);
         QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), requested);
 
+        startupCheckpoint("Second picker preview validated; preparing Apply");
         bool checkedAtFinish = false;
         connect(dialog.data(), &QDialog::finished, this, [&] {
             checkedAtFinish = true;
@@ -117,6 +149,7 @@ private Q_SLOTS:
         auto *buttons = dialog->findChild<QDialogButtonBox *>();
         QVERIFY(buttons && buttons->button(QDialogButtonBox::Ok));
         QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+        startupCheckpoint("Apply click returned; checking queued persistence");
         QVERIFY(checkedAtFinish);
         QTRY_VERIFY(dialog.isNull());
         QTRY_VERIFY(themeChanged.size() > 0);
@@ -154,6 +187,13 @@ int main(int argc, char *argv[])
     KisConfig(false).disableOpenGL(); // CI must not depend on the video driver.
     KisThemeAcceptTest test;
     startupCheckpoint("main: entering Qt test");
-    return QTest::qExec(&test, argc, argv);
+#ifdef Q_OS_WIN
+    const auto handler = AddVectoredExceptionHandler(1, logAccessViolation);
+#endif
+    const int result = QTest::qExec(&test, argc, argv);
+#ifdef Q_OS_WIN
+    if (handler) RemoveVectoredExceptionHandler(handler);
+#endif
+    return result;
 }
 #include "kis_theme_accept_test.moc"
