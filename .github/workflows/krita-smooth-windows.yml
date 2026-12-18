@@ -113,7 +113,15 @@ jobs:
           $test = 'D:\ks\krita\_install\bin\KisThemeAcceptTest.exe'
           $env:KRITAEX_THEME_TEST_BOOT_LOG = 'D:\ks\theme-native-boot.log'
           $runtime = Split-Path $test
-          $env:Path = "$runtime;D:\ks\krita\_build\bin;$env:Path"
+          # Match the pinned compiler runtime used by the successful CTest step.
+          # Step-local PATH changes from cmd do not persist into PowerShell.
+          $toolchain = 'D:\ks\llvm-mingw-20251118-ucrt-x86_64'
+          $env:Path = "$runtime;D:\ks\krita\_install\lib;$toolchain\bin;$toolchain\x86_64-w64-mingw32\bin;D:\ks\krita\_build\bin;$env:Path"
+          foreach ($dll in @('libc++.dll', 'libunwind.dll')) {
+            $resolved = @(where.exe $dll 2>$null)
+            if (-not $resolved.Count) { throw "Missing compiler runtime for the native Qt test: $dll" }
+            Write-Host "$dll resolved first at $($resolved[0])"
+          }
           Copy-Item 'D:\ks\krita\_build\bin\KisThemeAcceptTest.exe' $test
           $readobj = 'D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin\llvm-readobj.exe'
           $imports = & $readobj --coff-imports $test
