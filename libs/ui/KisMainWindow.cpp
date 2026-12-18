@@ -3590,6 +3590,20 @@ void KisMainWindow::installKritaExChrome()
     zoom->setMenu(zoomMenu);
     documentLayout->addWidget(zoom);
     addDocumentAction(d->fullScreenMode);
+    auto *drawing = new QAction(KisIconUtils::loadIcon("freehand"),
+                                i18nc("@action:button", "KritaEX Drawing Workspace"), this);
+    drawing->setObjectName(QStringLiteral("KritaEXDrawingWorkspace"));
+    if (drawing->icon().isNull()) drawing->setIcon(style()->standardIcon(QStyle::SP_DesktopIcon));
+    connect(drawing, &QAction::triggered, this, [this] {
+        if (!d->widgetStack || d->widgetStack->currentIndex() != 1) return;
+        setExAnimationWorkspace(false);
+        const QByteArray before = saveState();
+        if (applyExDrawingWorkspace() && d->beforeExDrawingWorkspace.isEmpty()) {
+            d->beforeExDrawingWorkspace = before;
+        }
+        updateWindowMenu();
+    }, Qt::QueuedConnection);
+    addDocumentAction(drawing);
     addDocumentAction(actionCollection()->action(QStringLiteral("kritaex_animation_workspace")));
     d->exDocumentChromeAction = chrome->addWidget(documentControls);
     d->exDocumentChromeAction->setVisible(d->widgetStack->currentIndex() == 1);

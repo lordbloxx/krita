@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDockWidget>
+#include <QIcon>
 #include <QPixmap>
 #include <QMenu>
 #include <QPointer>
@@ -113,16 +115,31 @@ private Q_SLOTS:
         const auto welcome = window->findChild<KisWelcomePageWidget *>();
         QVERIFY(welcome);
         QTRY_VERIFY(welcome->isVisible());
+        auto *welcomeTheme = window->actionCollection()->action(QStringLiteral("theme_menu"));
+        QVERIFY(welcomeTheme && welcomeTheme->menu() && welcomeTheme->menu()->actions().size() >= 2);
+        welcomeTheme->menu()->actions().at(1)->trigger();
+        QTRY_COMPARE(KConfigGroup(KSharedConfig::openConfig(), "theme").readEntry("Theme", QString()),
+                     QStringLiteral("KritaEX Default"));
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("01-welcome.png")));
         auto *document = KisPart::instance()->createDocument();
-        QVERIFY(document->newImage(QStringLiteral("Theme regression"), 64, 64,
-                                   KoColorSpaceRegistry::instance()->rgb8(), KoColor(),
+        QVERIFY(document->newImage(QStringLiteral("Theme regression"), 640, 480,
+                                   KoColorSpaceRegistry::instance()->rgb8(),
+                                   KoColor(QColor(Qt::white), KoColorSpaceRegistry::instance()->rgb8()),
                                    KisConfig::CANVAS_COLOR, 1, QString(), 96));
         KisPart::instance()->addDocument(document);
         KisView *view = window->addViewAndNotifyLoadingCompleted(document);
         QVERIFY(view);
         QTRY_VERIFY(!welcome->isVisible());
         QTRY_COMPARE(window->activeView(), view);
+#ifdef Q_OS_WIN
+        auto *workspace = window->findChild<QAction *>(QStringLiteral("KritaEXDrawingWorkspace"));
+        QVERIFY(workspace);
+        workspace->trigger();
+        auto *carousel = window->findChild<QDockWidget *>(QStringLiteral("KritaExBrushStrip"));
+        QVERIFY(carousel);
+        QTRY_VERIFY(carousel->isVisible());
+        QCOMPARE(window->dockWidgetArea(carousel), Qt::BottomDockWidgetArea);
+#endif
 
         startupCheckpoint("Opening the Themes menu with the canvas active");
         auto *themeAction = window->actionCollection()->action(QStringLiteral("theme_menu"));
@@ -219,6 +236,8 @@ int main(int argc, char *argv[])
     KisApplication app(instanceKey, appArgc, appArgv);
     startupCheckpoint("main: after KisApplication");
     app.setApplicationName(QStringLiteral("krita"));
+    const QIcon officialIcon(QStringLiteral(":/krita-ex-logo.png"));
+    if (!officialIcon.isNull()) app.setWindowIcon(officialIcon);
     KisConfig(false).disableOpenGL(); // CI must not depend on the video driver.
     KisThemeAcceptTest test;
     startupCheckpoint("main: entering Qt test");
