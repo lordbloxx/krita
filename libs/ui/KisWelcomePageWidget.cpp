@@ -138,11 +138,11 @@ QToolButton *createAction(QWidget *parent, const QString &name, const QString &t
     button->setObjectName(name);
     button->setText(text);
     button->setAccessibleName(text);
-    button->setIconSize(QSize(54, 54));
+    button->setIconSize(QSize(58, 58));
     button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     button->setCursor(Qt::PointingHandCursor);
     button->setFocusPolicy(Qt::StrongFocus);
-    button->setMinimumSize(138, 116);
+    button->setMinimumSize(152, 126);
     button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     return button;
 }
@@ -177,10 +177,13 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     m_recentPanel = new QFrame(this);
     m_recentPanel->setObjectName(QStringLiteral("exWelcomeRecents"));
     auto *recentLayout = new QVBoxLayout(m_recentPanel);
-    recentLayout->setContentsMargins(13, 8, 13, 8);
+    recentLayout->setContentsMargins(16, 12, 16, 10);
     recentLayout->setSpacing(4);
-    recentLayout->addWidget(new QLabel(i18n("Recent Documents"), m_recentPanel));
+    auto *recentTitle = new QLabel(i18n("Recent Documents"), m_recentPanel);
+    recentTitle->setObjectName(QStringLiteral("exWelcomeRecentsTitle"));
+    recentLayout->addWidget(recentTitle);
     m_emptyState = new QLabel(i18n("No recent documents"), m_recentPanel);
+    m_emptyState->setObjectName(QStringLiteral("exWelcomeEmpty"));
     m_emptyState->setAlignment(Qt::AlignCenter);
     m_emptyState->setMinimumHeight(75);
     recentLayout->addWidget(m_emptyState);
@@ -331,15 +334,15 @@ void KisWelcomePageWidget::showPasteDialog()
 void KisWelcomePageWidget::slotUpdateThemeColors()
 {
     const auto colors = QApplication::palette();
-    const auto button = colors.color(QPalette::Button);
-    const auto foreground = colors.color(QPalette::ButtonText);
-    const auto accent = colors.color(QPalette::Highlight);
+    const QColor accent = colors.color(QPalette::Highlight);
+    const QColor button = KisPaintingTweaks::blendColors(QColor(QStringLiteral("#201719")), accent, 0.90);
+    const QColor foreground(QStringLiteral("#fff6f5"));
     m_newFile->setIcon(actionOutline(true, foreground));
     m_openFile->setIcon(actionOutline(false, foreground));
-    const auto edge = KisPaintingTweaks::blendColors(button, accent, 0.66);
-    const auto warm = KisPaintingTweaks::blendColors(button, accent, 0.77);
+    const auto edge = KisPaintingTweaks::blendColors(button, accent, 0.62);
+    const auto warm = KisPaintingTweaks::blendColors(button, accent, 0.48);
     const QString cards = QStringLiteral(
-        "QToolButton { background: %1; color:%2; border:1px solid %3; border-radius:19px; padding:12px; } "
+        "QToolButton { background: %1; color:%2; border:1px solid %3; border-radius:19px; padding:12px; font-weight:600; } "
         "QToolButton:hover,QToolButton:focus { border:2px solid %4; padding:11px; }"
         "QToolButton:pressed { background:%5; }")
         .arg(button.name(), foreground.name(), edge.name(), accent.name(), warm.name());
@@ -349,8 +352,11 @@ void KisWelcomePageWidget::slotUpdateThemeColors()
         .arg(warm.name(), button.name(), accent.name()));
     m_recentPanel->setStyleSheet(QStringLiteral(
         "QFrame#exWelcomeRecents { background:%1; border:1px solid %2; border-radius:15px; } "
-        "QListView { background:transparent; }")
-        .arg(colors.color(QPalette::Window).name(), edge.name()));
+        "QLabel#exWelcomeRecentsTitle { border-left:3px solid %3; padding:3px 0 3px 9px; "
+        "color:#fff6f5; font-weight:600; } "
+        "QLabel#exWelcomeEmpty { color:#c7b8b8; } "
+        "QListView { background:transparent; color:#fff6f5; }")
+        .arg(button.name(), edge.name(), accent.name()));
     m_recentFiles->viewport()->setAutoFillBackground(false);
     m_recentFiles->viewport()->update();
     update();
@@ -360,16 +366,17 @@ void KisWelcomePageWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    const auto colors = palette();
-    const QColor base = colors.color(QPalette::Window);
-    const QColor accent = colors.color(QPalette::Highlight);
+    // Widget-local palettes can lag behind the selected application accent.
+    // Use the same active accent here and on the interactive cards.
+    const QColor accent = QApplication::palette().color(QPalette::Highlight);
+    const QColor base(QStringLiteral("#130c0e"));
     const QRectF area(rect());
     const qreal w = area.width(), h = area.height();
 
     QLinearGradient backdrop(area.topLeft(), area.bottomRight());
-    backdrop.setColorAt(0, KisPaintingTweaks::blendColors(base, accent, 0.84));
+    backdrop.setColorAt(0, KisPaintingTweaks::blendColors(base, accent, 0.73));
     backdrop.setColorAt(0.46, base);
-    backdrop.setColorAt(1, KisPaintingTweaks::blendColors(base, accent, 0.80));
+    backdrop.setColorAt(1, KisPaintingTweaks::blendColors(base, accent, 0.70));
     painter.fillRect(area, backdrop);
 
     auto band = [&](bool top) {
@@ -382,11 +389,14 @@ void KisWelcomePageWidget::paintEvent(QPaintEvent *)
         path.cubicTo(point(0.45, 0.02), point(0.27, 0.31), point(0, 0.35));
         path.closeSubpath();
         QColor tint(accent);
-        tint.setAlpha(67);
+        tint.setAlpha(178);
         QColor transparent(accent);
         transparent.setAlpha(0);
         QLinearGradient sweep(point(0.08, 0.05), point(0.48, 0.3));
         sweep.setColorAt(0, tint);
+        QColor mid(accent);
+        mid.setAlpha(72);
+        sweep.setColorAt(0.61, mid);
         sweep.setColorAt(1, transparent);
         painter.fillPath(path, sweep);
     };
