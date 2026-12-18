@@ -1,16 +1,16 @@
 name: KritaEX Windows x64
 on:
   push:
-    branches: [krita-ex-autumn]
+    branches: [krita-ex-concept-05]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: krita-ex-autumn-windows
+  group: krita-ex-concept-05-windows
   cancel-in-progress: true
 jobs:
   portable:
-    if: github.ref == 'refs/heads/krita-ex-autumn'
+    if: github.ref == 'refs/heads/krita-ex-concept-05'
     runs-on: windows-2025
     timeout-minutes: 330
     steps:

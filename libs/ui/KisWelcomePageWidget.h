@@ -15,6 +15,7 @@ class QLabel;
 class QListView;
 class QModelIndex;
 class QToolButton;
+class QSortFilterProxyModel;
 class KisMainWindow;
 
 class KRITAUI_EXPORT KisWelcomePageWidget : public QWidget
@@ -49,6 +50,7 @@ private:
     QToolButton *m_openFile {nullptr};
     QFrame *m_recentPanel {nullptr};
     QListView *m_recentFiles {nullptr};
+    QSortFilterProxyModel *m_recentProxy {nullptr};
     QLabel *m_emptyState {nullptr};
     bool m_dropActive {false};
 };

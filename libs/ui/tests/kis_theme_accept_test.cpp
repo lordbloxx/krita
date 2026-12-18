@@ -11,6 +11,9 @@
 #include <QListView>
 #include <QToolButton>
 #include <QToolBar>
+#include <QTabBar>
+#include <QDoubleSpinBox>
+#include <QComboBox>
 #include <QPixmap>
 #include <QMenu>
 #include <QPointer>
@@ -34,6 +37,7 @@
 #include "KisDocument.h"
 #include "KisView.h"
 #include "KisWelcomePageWidget.h"
+#include <QTimer>
 #include "kis_config.h"
 #include <KoColor.h>
 #include <KoColorSpaceRegistry.h>
@@ -129,7 +133,32 @@ private Q_SLOTS:
         welcomeTheme->menu()->actions().at(1)->trigger();
         QTRY_COMPARE(KConfigGroup(KSharedConfig::openConfig(), "theme").readEntry("Theme", QString()),
                      QStringLiteral("KritaEX Default"));
+        QVERIFY(welcome->findChild<QWidget *>(QStringLiteral("exHomeSidebar")));
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("01-welcome.png")));
+        {
+            bool presetVerified = false;
+            bool captured = false;
+            QTimer probe;
+            probe.setInterval(100);
+            connect(&probe, &QTimer::timeout, window.data(), [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                probe.stop();
+                auto *fullHd = dialog->findChild<QPushButton *>(QStringLiteral("KritaEXPreset1"));
+                if (fullHd && fullHd->isVisible()) {
+                    QTest::mouseClick(fullHd, Qt::LeftButton);
+                    auto *width = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("doubleWidth"));
+                    auto *height = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("doubleHeight"));
+                    presetVerified = width && height && width->value() == 1920.0 && height->value() == 1080.0;
+                    captured = captureNativeWindow(dialog, QStringLiteral("04-new-document.png"));
+                }
+                dialog->reject();
+            });
+            probe.start();
+            window->slotFileNew();
+            probe.stop();
+            QVERIFY(presetVerified && captured);
+        }
         auto *document = KisPart::instance()->createDocument();
         QVERIFY(document->newImage(QStringLiteral("Theme regression"), 640, 480,
                                    KoColorSpaceRegistry::instance()->rgb8(),
@@ -153,6 +182,9 @@ private Q_SLOTS:
         QTRY_VERIFY(legacyToolbar->isHidden());
         auto *exToolbar = window->findChild<QToolBar *>(QStringLiteral("KritaEXChrome"));
         QVERIFY(exToolbar && exToolbar->isVisible());
+        auto *headerTabs = exToolbar->findChild<QTabBar *>(QStringLiteral("KritaEXHeaderTabs"));
+        QVERIFY(headerTabs);
+        QTRY_COMPARE(headerTabs->count(), 1);
         auto *toggle = carousel->findChild<QToolButton *>(QStringLiteral("KritaExBrushCarouselToggle"));
         auto *cards = carousel->findChild<QListView *>(QStringLiteral("KritaExBrushCards"));
         QVERIFY(toggle && cards && cards->model());
@@ -174,6 +206,15 @@ private Q_SLOTS:
         QTest::mouseClick(toggle, Qt::LeftButton);
         QTRY_VERIFY(cards->isVisible());
         QCOMPARE(cards->currentIndex(), QModelIndex(selected));
+        auto *animator = window->actionCollection()->action(QStringLiteral("kritaex_animation_workspace"));
+        QVERIFY(animator);
+        animator->trigger();
+        auto *timeline = window->findChild<QDockWidget *>(QStringLiteral("TimelineDocker"));
+        QVERIFY(timeline);
+        QTRY_VERIFY(timeline->isVisible());
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("05-animator.png")));
+        animator->trigger();
+        QTRY_VERIFY(carousel->isVisible());
 #endif
 
         startupCheckpoint("Opening the Themes menu with the canvas active");

@@ -86,9 +86,17 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setClipRect(option.rect);
-        painter->setBrush(palette.brush(selected ? QPalette::Highlight : QPalette::Button));
-        painter->setPen(palette.color((hovered || focused) && !selected ? QPalette::Highlight : QPalette::Mid));
-        painter->drawRoundedRect(frame, 7, 7);
+        QColor card = palette.color(QPalette::Button);
+        if (selected) {
+            const QColor accent = palette.color(QPalette::Highlight);
+            card = QColor::fromRgbF(card.redF() * 0.8 + accent.redF() * 0.2,
+                                    card.greenF() * 0.8 + accent.greenF() * 0.2,
+                                    card.blueF() * 0.8 + accent.blueF() * 0.2);
+        }
+        painter->setBrush(card);
+        painter->setPen(QPen(palette.color(selected || hovered || focused ? QPalette::Highlight : QPalette::Mid),
+                            selected ? 2.0 : 1.0));
+        painter->drawRoundedRect(frame, 8, 8);
 
         const int textHeight = option.fontMetrics.height();
         const QRect imageArea = frame.adjusted(7, 4, -7, -(textHeight + 8));
@@ -109,7 +117,7 @@ public:
         const QRect label(frame.left() + 6, frame.bottom() - textHeight - 5, frame.width() - 12, textHeight);
         const QString name = option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, label.width());
         painter->setFont(option.font);
-        painter->setPen(palette.color(selected ? QPalette::HighlightedText : QPalette::ButtonText));
+        painter->setPen(palette.color(QPalette::ButtonText));
         painter->drawText(label, Qt::AlignCenter, name);
         painter->restore();
     }
@@ -134,6 +142,10 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
 {
     auto *bar = new QWidget(parent);
     bar->setObjectName(QStringLiteral("KritaExBrushControls"));
+    bar->setStyleSheet(QStringLiteral(
+        "QWidget#KritaExBrushControls { background: palette(button); border:1px solid palette(mid); border-radius:10px; }"
+        "QToolButton { padding:5px 7px; border:1px solid palette(mid); border-radius:7px; }"
+        "QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); }"));
     auto *layout = new QHBoxLayout(bar);
     layout->setContentsMargins(0, 2, 0, 1);
     layout->setSpacing(6);
@@ -184,6 +196,20 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     m_corrector->setCheckable(true);
     m_corrector->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(m_corrector);
+    m_correctorDistance = new KisDoubleSliderSpinBox(bar);
+    m_correctorDistance->setObjectName(QStringLiteral("KritaEXCorrectorDistance"));
+    m_correctorDistance->setAccessibleName(i18n("CORRETOR minimum smoothing distance"));
+    m_correctorDistance->setToolTip(i18n("Minimum weighted smoothing distance; advanced settings keep the maximum distance."));
+    m_correctorDistance->setRange(3.0, 1000.0, 0);
+    m_correctorDistance->setPrefix(i18n("Min: "));
+    m_correctorDistance->setSuffix(i18n(" px"));
+    m_correctorDistance->setMaximumWidth(120);
+    m_correctorDistance->setEnabled(false);
+    layout->addWidget(m_correctorDistance, 1);
+    connect(m_correctorDistance, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+        if (!m_correctorTool || !m_corrector->isChecked()) return;
+        m_correctorTool->setProperty("smoothnessQualityWeightedMin", qRound(value));
+    });
 
     m_brushSettingsToggle = new QToolButton(bar);
     m_brushSettingsToggle->setObjectName(QStringLiteral("KritaExBrushSettingsToggle"));
@@ -334,10 +360,12 @@ void KisExBrushStrip::bindCorrectorToActiveTool()
 
     if (brush != m_correctorTool.data()) {
         disconnect(m_correctorConnection);
+        disconnect(m_correctorDistanceConnection);
         m_correctorTool = brush;
         if (brush) {
             // Tool implementation lives in a different plugin; use its published Qt property and notify signal.
             m_correctorConnection = connect(brush, SIGNAL(smoothingTypeChanged()), this, SLOT(syncCorrector()));
+            m_correctorDistanceConnection = connect(brush, SIGNAL(smoothnessQualityChanged()), this, SLOT(syncCorrector()));
         }
     }
     syncCorrector();
@@ -350,13 +378,29 @@ void KisExBrushStrip::syncCorrector()
     m_corrector->setEnabled(bool(m_correctorTool));
     m_corrector->setChecked(m_correctorTool &&
                             m_correctorTool->property("smoothingType").toInt() == KisSmoothingOptions::WEIGHTED_SMOOTHING);
+    if (m_correctorDistance) {
+        const QSignalBlocker distanceBlock(m_correctorDistance);
+        const QVariant distance = m_correctorTool ? m_correctorTool->property("smoothnessQualityWeightedMin") : QVariant();
+        m_correctorDistance->setEnabled(m_corrector->isChecked() && distance.isValid());
+        if (distance.isValid()) m_correctorDistance->setValue(distance.toDouble());
+    }
 }
 
 void KisExBrushStrip::buildStrip()
 {
     auto *container = new QWidget(this);
+    container->setObjectName(QStringLiteral("KritaEXBrushPanel"));
+    container->setStyleSheet(QStringLiteral(
+        "QWidget#KritaEXBrushPanel { background: palette(window); }"
+        "QTabBar::tab { padding:5px 9px; margin:1px; border-radius:8px; background:palette(button); }"
+        "QTabBar::tab:selected { background:palette(highlight); color:palette(highlighted-text); }"
+        "QToolButton { padding:4px 7px; border:1px solid palette(mid); border-radius:7px; }"
+        "QToolButton:hover { border-color:palette(highlight); }"
+        "QLineEdit { border:1px solid palette(mid); border-radius:7px; padding:4px; background:palette(base); }"
+        "QListView#KritaExBrushCards { border:0; background:palette(window); }"));
     auto *layout = new QVBoxLayout(container);
-    layout->setSpacing(3);
+    layout->setContentsMargins(7, 4, 7, 4);
+    layout->setSpacing(4);
     layout->addWidget(buildBrushControls(container));
     m_brushSettings = buildBrushSettings(container);
     layout->addWidget(m_brushSettings);
@@ -371,6 +415,11 @@ void KisExBrushStrip::buildStrip()
     carriageLayout->setSpacing(3);
 
     auto *toggleRow = new QHBoxLayout;
+    auto *title = new QLabel(i18n("Brushes"), container);
+    QFont titleFont = title->font();
+    titleFont.setBold(true);
+    title->setFont(titleFont);
+    toggleRow->addWidget(title);
     toggleRow->addStretch();
     auto *toggle = new QToolButton(container);
     toggle->setObjectName(QStringLiteral("KritaExBrushCarouselToggle"));

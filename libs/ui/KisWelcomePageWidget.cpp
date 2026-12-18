@@ -8,6 +8,12 @@
 #include "KisWelcomePageWidget.h"
 
 #include <QApplication>
+#include <QButtonGroup>
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QSortFilterProxyModel>
+#include <KSharedConfig>
+#include <KConfigGroup>
 #include <QDebug>
 #include <QDragEnterEvent>
 #include <QFrame>
@@ -40,6 +46,34 @@
 
 namespace
 {
+class ExRecentFilter : public QSortFilterProxyModel
+{
+public:
+    explicit ExRecentFilter(QObject *parent) : QSortFilterProxyModel(parent) {
+        KConfigGroup group(KSharedConfig::openConfig(), "KritaEX Home");
+        m_favorites = group.readEntry("Favorites", QStringList());
+    }
+    void setFavoritesOnly(bool value) { m_onlyFavorites = value; invalidateFilter(); }
+    bool favoritesOnly() const { return m_onlyFavorites; }
+    bool favorite(const QString &path) const { return m_favorites.contains(path); }
+    void toggleFavorite(const QString &path) {
+        if (path.isEmpty()) return;
+        if (m_favorites.contains(path)) m_favorites.removeAll(path); else m_favorites.append(path);
+        KConfigGroup group(KSharedConfig::openConfig(), "KritaEX Home");
+        group.writeEntry("Favorites", m_favorites);
+        group.sync();
+        invalidateFilter();
+    }
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex &parent) const override {
+        if (!m_onlyFavorites) return true;
+        const QModelIndex index = sourceModel()->index(row, 0, parent);
+        return favorite(index.data(Qt::ToolTipRole).toString());
+    }
+private:
+    QStringList m_favorites;
+    bool m_onlyFavorites {false};
+};
 class RecentArtworkDelegate : public QStyledItemDelegate
 {
 public:
@@ -47,7 +81,7 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
     {
-        return QSize(158, 105);
+        return QSize(174, 120);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -142,8 +176,9 @@ QToolButton *createAction(QWidget *parent, const QString &name, const QString &t
     button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     button->setCursor(Qt::PointingHandCursor);
     button->setFocusPolicy(Qt::StrongFocus);
-    button->setMinimumSize(152, 126);
-    button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    button->setMinimumSize(156, 104);
+    button->setMaximumWidth(285);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return button;
 }
 }
@@ -157,22 +192,96 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
 
     // Main window temporarily disables this frame while dispatching a drop.
     dropFrameBorder = new QFrame(this);
-    auto *body = new QVBoxLayout(dropFrameBorder);
-    body->setContentsMargins(10, 6, 10, 6);
-    body->setSpacing(14);
+    auto *shell = new QHBoxLayout(dropFrameBorder);
+    shell->setContentsMargins(0, 0, 0, 0);
+    shell->setSpacing(22);
     layout->addWidget(dropFrameBorder);
+    auto *side = new QFrame(dropFrameBorder);
+    side->setObjectName(QStringLiteral("exHomeSidebar"));
+    side->setFixedWidth(174);
+    auto *navigation = new QVBoxLayout(side);
+    navigation->setContentsMargins(9, 14, 9, 14);
+    navigation->setSpacing(7);
 
-    body->addStretch(2);
+    auto *navGroup = new QButtonGroup(side);
+    const auto makeNav = [side, navigation](const QString &label) {
+        auto *button = new QToolButton(side);
+        button->setText(label);
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setMinimumHeight(38);
+        button->setCursor(Qt::PointingHandCursor);
+        navigation->addWidget(button);
+        return button;
+    };
+    auto *home = makeNav(i18n("Home"));
+    auto *recent = makeNav(i18n("Recent Documents"));
+    auto *favorites = makeNav(i18n("Favorites"));
+    for (auto *button : {home, recent, favorites}) {
+        button->setCheckable(true);
+        navGroup->addButton(button);
+    }
+    home->setChecked(true);
+    auto *templates = makeNav(i18n("Templates"));
+    navigation->addStretch();
+    auto *settings = makeNav(i18n("Settings"));
+    auto *about = makeNav(i18n("About KritaEX"));
+    shell->addWidget(side);
+
+    auto *mainPanel = new QWidget(dropFrameBorder);
+    auto *body = new QVBoxLayout(mainPanel);
+    body->setContentsMargins(0, 12, 8, 12);
+    body->setSpacing(16);
+    shell->addWidget(mainPanel, 1);
+
+    m_recentProxy = new ExRecentFilter(this);
+    auto *hero = new QWidget(mainPanel);
+    auto *heroLayout = new QVBoxLayout(hero);
+    heroLayout->setContentsMargins(0, 4, 0, 4);
+    heroLayout->setSpacing(16);
+    auto *brandRow = new QHBoxLayout;
+    auto *logo = new QLabel(hero);
+    logo->setPixmap(QApplication::windowIcon().pixmap(72, 72));
+    logo->setAlignment(Qt::AlignCenter);
+    auto *brand = new QLabel(QStringLiteral("KritaEX"), hero);
+    brand->setObjectName(QStringLiteral("exHomeBrand"));
+    brandRow->addSpacing(12);
+    brandRow->addWidget(logo);
+    brandRow->addWidget(brand);
+    brandRow->addStretch();
+    heroLayout->addLayout(brandRow);
     auto *actions = new QHBoxLayout;
     actions->setSpacing(16);
-    actions->addStretch();
     m_newFile = createAction(this, QStringLiteral("exWelcomeNew"), i18n("New Document"));
     m_openFile = createAction(this, QStringLiteral("exWelcomeOpen"), i18n("Open Document"));
     actions->addWidget(m_newFile);
     actions->addWidget(m_openFile);
     actions->addStretch();
-    body->addLayout(actions);
-    body->addStretch(2);
+    heroLayout->addLayout(actions);
+    body->addWidget(hero);
+    connect(home, &QToolButton::clicked, this, [this, hero] {
+        hero->show();
+        static_cast<ExRecentFilter *>(m_recentProxy)->setFavoritesOnly(false);
+        updateRecentFiles();
+    });
+    connect(recent, &QToolButton::clicked, this, [this, hero] {
+        hero->hide();
+        static_cast<ExRecentFilter *>(m_recentProxy)->setFavoritesOnly(false);
+        updateRecentFiles();
+        m_recentFiles->setFocus();
+    });
+    connect(favorites, &QToolButton::clicked, this, [this, hero] {
+        hero->hide();
+        static_cast<ExRecentFilter *>(m_recentProxy)->setFavoritesOnly(true);
+        updateRecentFiles();
+    });
+    connect(templates, &QToolButton::clicked, this, [this] { if (m_mainWindow) m_mainWindow->slotFileNew(); });
+    connect(settings, &QToolButton::clicked, this, [this] {
+        if (m_mainWindow) m_mainWindow->slotPreferences();
+    });
+    connect(about, &QToolButton::clicked, this, [this] {
+        if (m_mainWindow) QMetaObject::invokeMethod(m_mainWindow, "showAboutApplication", Qt::DirectConnection);
+    });
 
     m_recentPanel = new QFrame(this);
     m_recentPanel->setObjectName(QStringLiteral("exWelcomeRecents"));
@@ -210,7 +319,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     m_recentFiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_recentFiles->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_recentFiles->setUniformItemSizes(true);
-    m_recentFiles->setFixedHeight(111);
+    m_recentFiles->setFixedHeight(126);
     m_recentFiles->setSpacing(3);
     m_recentFiles->setMouseTracking(true);
     m_recentFiles->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -232,7 +341,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
         next->setEnabled(scroll->value() < scroll->maximum());
     };
     auto movePage = [=](int direction) {
-        const int step = qMax(158, m_recentFiles->viewport()->width() - 158);
+        const int step = qMax(174, m_recentFiles->viewport()->width() - 174);
         scroll->setValue(scroll->value() + direction * step);
     };
     connect(previous, &QToolButton::clicked, this, [=] { movePage(-1); });
@@ -278,7 +387,8 @@ void KisWelcomePageWidget::setMainWindow(KisMainWindow *mainWindow)
     }
 
     auto *recents = KisRecentDocumentsModelWrapper::instance();
-    m_recentFiles->setModel(&recents->model());
+    m_recentProxy->setSourceModel(&recents->model());
+    m_recentFiles->setModel(m_recentProxy);
     connect(recents, &KisRecentDocumentsModelWrapper::sigModelIsUpToDate, this, &KisWelcomePageWidget::updateRecentFiles);
     updateRecentFiles();
 }
@@ -288,6 +398,11 @@ void KisWelcomePageWidget::updateRecentFiles()
     const bool available = m_recentFiles->model() && m_recentFiles->model()->rowCount() > 0;
     m_recentFiles->parentWidget()->setVisible(available);
     m_emptyState->setVisible(!available);
+    const bool favorites = static_cast<ExRecentFilter *>(m_recentProxy)->favoritesOnly();
+    m_emptyState->setText(favorites ? i18n("No favorite documents") : i18n("No recent documents"));
+    if (auto *title = m_recentPanel->findChild<QLabel *>(QStringLiteral("exWelcomeRecentsTitle"))) {
+        title->setText(favorites ? i18n("Favorites") : i18n("Recent Documents"));
+    }
 }
 
 void KisWelcomePageWidget::openRecentDocument(const QModelIndex &index)
@@ -309,12 +424,24 @@ void KisWelcomePageWidget::showRecentContextMenu(const QPoint &pos)
     const QPersistentModelIndex index(m_recentFiles->indexAt(pos));
     QMenu menu(this);
     QAction *forget = nullptr;
-    if (index.isValid()) {
+    QAction *favorite = nullptr;
+    QAction *locate = nullptr;
+    const auto path = index.data(Qt::ToolTipRole).toString();
+    auto *filter = static_cast<ExRecentFilter *>(m_recentProxy);
+    if (index.isValid() && !path.isEmpty()) {
+        favorite = menu.addAction(filter->favorite(path) ? i18n("Remove from Favorites") : i18n("Add to Favorites"));
+        locate = menu.addAction(i18n("Open Containing Folder"));
+        locate->setEnabled(QFileInfo(path).exists());
         forget = menu.addAction(i18n("Forget “%1”", index.data(Qt::DisplayRole).toString()));
     }
     auto *clear = menu.addAction(i18n("Clear Recent Files"));
     auto *chosen = menu.exec(m_recentFiles->viewport()->mapToGlobal(pos));
-    if (chosen && chosen == forget && index.isValid()) {
+    if (chosen && chosen == favorite) {
+        filter->toggleFavorite(path);
+        updateRecentFiles();
+    } else if (chosen && chosen == locate) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    } else if (chosen && chosen == forget && index.isValid()) {
         m_mainWindow->removeRecentFile(index.data(Qt::ToolTipRole).toString());
     } else if (chosen == clear) {
         m_mainWindow->clearRecentFiles();
@@ -337,6 +464,17 @@ void KisWelcomePageWidget::slotUpdateThemeColors()
     const QColor accent = colors.color(QPalette::Highlight);
     const QColor button = KisPaintingTweaks::blendColors(QColor(QStringLiteral("#201719")), accent, 0.90);
     const QColor foreground(QStringLiteral("#fff6f5"));
+    if (!m_newFile || !m_openFile || !m_recentPanel) return;
+    if (auto *sidebar = findChild<QFrame *>(QStringLiteral("exHomeSidebar"))) {
+        sidebar->setStyleSheet(QStringLiteral(
+            "QFrame#exHomeSidebar { background:%1; border:1px solid %2; border-radius:12px; }"
+            "QToolButton { text-align:left; color:#fff6f5; font-weight:500; border:1px solid transparent; border-radius:8px; padding:6px 8px; }"
+            "QToolButton:hover { border-color:%3; } QToolButton:checked { background:%3; color:white; }")
+            .arg(button.name(), KisPaintingTweaks::blendColors(button, accent, 0.68).name(), accent.name()));
+    }
+    if (auto *brand = findChild<QLabel *>(QStringLiteral("exHomeBrand"))) {
+        brand->setStyleSheet(QStringLiteral("QLabel { color:#fff6f5; font-size:38px; font-weight:bold; background:transparent; }"));
+    }
     m_newFile->setIcon(actionOutline(true, foreground));
     m_openFile->setIcon(actionOutline(false, foreground));
     const auto edge = KisPaintingTweaks::blendColors(button, accent, 0.62);

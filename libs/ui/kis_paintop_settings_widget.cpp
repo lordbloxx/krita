@@ -51,6 +51,7 @@ KisPaintOpSettingsWidget::KisPaintOpSettingsWidget(QWidget * parent)
 
     m_d->model       = new KisPaintOpOptionListModel(this);
     m_d->optionsList = new KisCategorizedListView(this);
+    m_d->optionsList->setObjectName(QStringLiteral("exBrushEditorCategories"));
     m_d->optionsList->setModel(m_d->model);
     m_d->optionsList->setItemDelegate(new KisCategorizedItemDelegate(m_d->optionsList));
     m_d->optionsList->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
@@ -62,10 +63,18 @@ KisPaintOpSettingsWidget::KisPaintOpSettingsWidget(QWidget * parent)
     m_d->optionsList->setMinimumWidth(160); // this should be just big enough to show all of the setting names
 
     m_d->optionsStack = new QStackedWidget(this);
+    m_d->optionsStack->setObjectName(QStringLiteral("exBrushEditorPages"));
     policy = QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_d->optionsStack->setSizePolicy(policy);
 
     QHBoxLayout* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(10);
+    setStyleSheet(QStringLiteral(
+        "QListView#exBrushEditorCategories { background: palette(base); border: 1px solid palette(mid); border-radius: 8px; padding: 4px; }"
+        "QListView#exBrushEditorCategories::item { min-height: 24px; padding: 4px; border-radius: 5px; }"
+        "QListView#exBrushEditorCategories::item:selected { background: palette(highlight); color: palette(highlighted-text); }"
+        "QStackedWidget#exBrushEditorPages { background: palette(window); border: 1px solid palette(mid); border-radius: 8px; }"));
     layout->addWidget(m_d->optionsList);
     layout->addWidget(m_d->optionsStack);
 

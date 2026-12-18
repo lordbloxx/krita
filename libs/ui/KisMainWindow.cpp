@@ -28,6 +28,7 @@
 #include <QLayout>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTimer>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMutex>
@@ -450,8 +451,8 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", Digikam::ThemeManager::defaultThemeName()), this);
 #endif
     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");
-    d->exDrawingWorkspacePending = !d->windowStateConfig.hasKey("State")
-        && !d->windowStateConfig.hasKey("ko_geometry");
+    d->exDrawingWorkspacePending = !d->windowStateConfig.readEntry("KritaEXConcept05Applied", false);
+    d->beforeExDrawingWorkspace = QByteArray::fromBase64(d->windowStateConfig.readEntry("KritaEXConcept05Previous", QByteArray()));
 
     setStandardToolBarMenuEnabled(true);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
@@ -752,6 +753,21 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     }
 
     applyMainWindowSettings(d->windowStateConfig);
+    // Keep native renderers intact; style only existing Qt chrome and dock controls.
+    setStyleSheet(styleSheet() + QStringLiteral(R"EX(
+        QMainWindow::separator { background: palette(mid); width: 3px; height: 3px; }
+        QMainWindow::separator:hover { background: palette(highlight); }
+        QDockWidget::title { background: palette(button); color: palette(button-text);
+                            padding: 6px 7px; border: 1px solid palette(mid); border-radius: 6px; }
+        QMenu { background: palette(window); border: 1px solid palette(mid); padding: 5px; }
+        QMenu::item { padding: 6px 25px 6px 10px; border-radius: 4px; }
+        QMenu::item:selected { background: palette(highlight); color: palette(highlighted-text); }
+        QDockWidget QTabBar::tab { padding: 5px 8px; border-radius: 5px; background: palette(button); }
+        QDockWidget QTabBar::tab:selected { background: palette(highlight); color: palette(highlighted-text); }
+        QDialog QPushButton { background: palette(button); border: 1px solid palette(mid); border-radius: 6px; padding: 5px 10px; }
+        QDialog QPushButton:hover { border-color: palette(highlight); }
+        QDialog QPushButton:default { background: palette(highlight); color: palette(highlighted-text); }
+    )EX"));
 }
 
 KisMainWindow::~KisMainWindow()
@@ -1852,7 +1868,15 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
         if (d->beforeExAnimationWorkspace.isEmpty()) setAutoSaveSettings(d->windowStateConfig, false);
         if (d->exDrawingWorkspacePending) {
             d->exDrawingWorkspacePending = false;
-            applyExDrawingWorkspace();
+            const QByteArray before = saveState();
+            if (applyExDrawingWorkspace()) {
+                if (d->beforeExDrawingWorkspace.isEmpty()) {
+                    d->beforeExDrawingWorkspace = before;
+                    d->windowStateConfig.writeEntry("KritaEXConcept05Previous", before.toBase64());
+                }
+                d->windowStateConfig.writeEntry("KritaEXConcept05Applied", true);
+                d->windowStateConfig.sync();
+            }
         }
         statusBar()->setVisible(KisConfig(true).showStatusBar());
     }
@@ -2897,6 +2921,26 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
         }
     }
     timeline->raise();
+    resizeDocks({timeline}, {qBound(150, height() / 3, 300)}, Qt::Vertical);
+    // The Animator uses the existing native curve editor and properties dock.
+    if (auto *curves = dockWidget(QStringLiteral("AnimationCurvesDocker"))) {
+        if (curves->isAreaAllowed(Qt::BottomDockWidgetArea)) {
+            placeDock(curves, Qt::BottomDockWidgetArea);
+            tabifyDockWidget(timeline, curves);
+            timeline->raise();
+        }
+    }
+    if (auto *properties = dockWidget(QStringLiteral("sharedtooldocker"))) {
+        if (properties->isAreaAllowed(Qt::RightDockWidgetArea)) {
+            placeDock(properties, Qt::RightDockWidgetArea);
+            if (auto *layers = dockWidget(QStringLiteral("KisLayerBox"))) {
+                if (dockWidgetArea(layers) == Qt::RightDockWidgetArea) {
+                    tabifyDockWidget(properties, layers);
+                    layers->raise();
+                }
+            }
+        }
+    }
 
     auto *onionSkins = dockWidget(QStringLiteral("OnionSkinsDocker"));
     if (onionSkins && onionSkins->isAreaAllowed(Qt::RightDockWidgetArea)) {
@@ -2970,6 +3014,7 @@ bool KisMainWindow::applyExDrawingWorkspace()
         const int sidebarHeight = qMax(300, height() - presets->sizeHint().height() - 88);
         const int colorHeight = qBound(138, sidebarHeight * 45 / 100, 265);
         resizeDocks({colors, layers}, {colorHeight, sidebarHeight - colorHeight}, Qt::Vertical);
+        resizeDocks({tools, colors}, {48, qBound(210, width() / 5, 310)}, Qt::Horizontal);
     }
 #endif
     return true;
@@ -3030,6 +3075,8 @@ void KisMainWindow::updateWindowMenu()
         if (d->widgetStack && d->widgetStack->currentIndex() == 1 && !d->beforeExDrawingWorkspace.isEmpty()
             && restoreWorkspaceState(d->beforeExDrawingWorkspace)) {
             d->beforeExDrawingWorkspace.clear();
+            d->windowStateConfig.deleteEntry("KritaEXConcept05Previous");
+            d->windowStateConfig.sync();
             updateWindowMenu();
         }
     }, Qt::QueuedConnection);
@@ -3570,6 +3617,11 @@ void KisMainWindow::installKritaExChrome()
             QToolBar#KritaEXChrome QToolButton:pressed,
             QToolBar#KritaEXChrome QToolButton:checked { background: %3; }
             QToolBar#KritaEXChrome QToolButton:focus { border-color: %4; }
+            QTabBar#KritaEXHeaderTabs::tab {
+                color: #fff6f5; background: %2; padding: 5px 9px; border: 1px solid %3; border-radius: 7px;
+            }
+            QTabBar#KritaEXHeaderTabs::tab:selected { background: %3; border-color: %4; }
+            QTabBar#KritaEXHeaderTabs::tab:hover { border-color: %4; }
         )").arg(tint(0.78), tint(0.86), tint(0.52), accent.name()));
     };
     connect(this, &KisMainWindow::themeChanged, chrome, updateChromeColors);
@@ -3591,6 +3643,75 @@ void KisMainWindow::installKritaExChrome()
     brandLayout->addWidget(wordmark);
     chrome->addWidget(brand);
 
+    auto *home = new QToolButton(chrome);
+    home->setText(i18nc("@action:button", "Home"));
+    home->setAccessibleName(home->text());
+    home->setToolTip(home->text());
+    home->setIcon(KisIconUtils::loadIcon("go-home"));
+    if (home->icon().isNull()) home->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    connect(home, &QToolButton::clicked, this, [this] {
+        if (d->widgetStack->currentIndex() == 0) {
+            if (!d->mdiArea->subWindowList().isEmpty()) showWelcomeScreen(false);
+        } else {
+            showWelcomeScreen(true);
+        }
+    });
+    chrome->addWidget(home);
+
+    // Mirror the real MDI document tabs into the header, without moving or
+    // reparenting the QMdiArea's internal tab bar or document widgets.
+    auto *tabs = new QTabBar(chrome);
+    tabs->setObjectName(QStringLiteral("KritaEXHeaderTabs"));
+    tabs->setAccessibleName(i18n("Open documents"));
+    tabs->setTabsClosable(true);
+    tabs->setExpanding(false);
+    tabs->setUsesScrollButtons(true);
+    tabs->setElideMode(Qt::ElideRight);
+    tabs->setMinimumWidth(80);
+    tabs->setMaximumWidth(330);
+    tabs->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto *tabAction = chrome->addWidget(tabs);
+    const auto refreshTabs = [this, tabs, tabAction] {
+        const auto windows = d->mdiArea->subWindowList(QMdiArea::CreationOrder);
+        const QSignalBlocker blocker(tabs);
+        while (tabs->count()) tabs->removeTab(tabs->count() - 1);
+        for (auto *window : windows) {
+            const QString title = window->windowTitle();
+            const int index = tabs->addTab(title);
+            tabs->setTabToolTip(index, title);
+            if (window == d->mdiArea->activeSubWindow()) tabs->setCurrentIndex(index);
+        }
+        tabAction->setVisible(!windows.isEmpty());
+        if (auto *nativeTabs = d->findTabBarHACK()) {
+            // The stock tab bar remains alive for MDI internals/shortcuts.
+            nativeTabs->setMaximumHeight(windows.isEmpty() || canvasDetached() ? QWIDGETSIZE_MAX : 0);
+        }
+    };
+    connect(d->mdiArea, &QMdiArea::subWindowActivated, tabs, refreshTabs);
+    connect(this, &KisMainWindow::activeViewChanged, tabs, refreshTabs);
+    connect(KisPart::instance(), &KisPart::documentOpened, tabs, [tabs, refreshTabs] { QTimer::singleShot(0, tabs, refreshTabs); });
+    connect(KisPart::instance(), &KisPart::documentClosed, tabs, [tabs, refreshTabs] { QTimer::singleShot(0, tabs, refreshTabs); });
+    const auto activateTab = [this](int index) {
+        const auto windows = d->mdiArea->subWindowList(QMdiArea::CreationOrder);
+        if (index >= 0 && index < windows.size()) {
+            showWelcomeScreen(false);
+            d->mdiArea->setActiveSubWindow(windows.at(index));
+        }
+    };
+    connect(tabs, &QTabBar::currentChanged, this, activateTab);
+    connect(tabs, &QTabBar::tabBarClicked, this, activateTab);
+    connect(tabs, &QTabBar::tabCloseRequested, this, [this](int index) {
+        const auto windows = d->mdiArea->subWindowList(QMdiArea::CreationOrder);
+        if (index >= 0 && index < windows.size()) windows.at(index)->close();
+    });
+    refreshTabs();
+    auto *newDocument = new QToolButton(chrome);
+    newDocument->setText(QStringLiteral("+"));
+    newDocument->setAccessibleName(i18n("New Document"));
+    newDocument->setToolTip(newDocument->accessibleName());
+    connect(newDocument, &QToolButton::clicked, this, &KisMainWindow::slotFileNew);
+    chrome->addWidget(newDocument);
+
     auto *spacer = new QWidget(chrome);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     chrome->addWidget(spacer);
@@ -3609,6 +3730,7 @@ void KisMainWindow::installKritaExChrome()
     };
     addDocumentAction(d->undo);
     addDocumentAction(d->redo);
+    addDocumentAction(actionCollection()->action(QStringLiteral("view_zoom_out")));
 
     auto *zoom = new QToolButton(documentControls);
     zoom->setAutoRaise(true);
@@ -3624,6 +3746,7 @@ void KisMainWindow::installKritaExChrome()
     }
     zoom->setMenu(zoomMenu);
     documentLayout->addWidget(zoom);
+    addDocumentAction(actionCollection()->action(QStringLiteral("view_zoom_in")));
     addDocumentAction(d->fullScreenMode);
     auto *drawing = new QAction(KisIconUtils::loadIcon("freehand"),
                                 i18nc("@action:button", "KritaEX Drawing Workspace"), this);
@@ -3638,8 +3761,24 @@ void KisMainWindow::installKritaExChrome()
         }
         updateWindowMenu();
     }, Qt::QueuedConnection);
-    addDocumentAction(drawing);
-    addDocumentAction(actionCollection()->action(QStringLiteral("kritaex_animation_workspace")));
+    auto *drawMode = new QToolButton(documentControls);
+    drawMode->setDefaultAction(drawing);
+    drawMode->setText(i18nc("@action:button", "Drawing"));
+    drawMode->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    drawing->setCheckable(true);
+    drawing->setChecked(!d->exAnimationWorkspace->isChecked());
+    documentLayout->addWidget(drawMode);
+    auto *animatorMode = new QToolButton(documentControls);
+    animatorMode->setDefaultAction(d->exAnimationWorkspace);
+    animatorMode->setText(QStringLiteral("Animator"));
+    animatorMode->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    documentLayout->addWidget(animatorMode);
+    connect(d->exAnimationWorkspace, &QAction::toggled, drawing, [drawing](bool active) {
+        drawing->setChecked(!active);
+    });
+    connect(drawing, &QAction::triggered, drawing, [this, drawing] {
+        drawing->setChecked(!d->exAnimationWorkspace->isChecked());
+    });
     d->exDocumentChromeAction = chrome->addWidget(documentControls);
     d->exDocumentChromeAction->setVisible(d->widgetStack->currentIndex() == 1);
 

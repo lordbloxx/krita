@@ -15,6 +15,20 @@
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QSpacerItem>
+#include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QGridLayout>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTimer>
+#include <QPointer>
+#include <KActionCollection>
+#include "KisMainWindow.h"
+#include <kis_image_animation_interface.h>
 
 #include <QMessageBox>
 #include <KoResourcePaths.h>
@@ -174,6 +188,116 @@ KisCustomImageWidget::KisCustomImageWidget(QWidget* parent, const QString& image
     bnLandscape->setPalette(palette_highlight);
     bnPortrait->setPalette(palette_highlight);
     changeDocumentInfoLabel();
+
+    if (m_dialogType.isEmpty()) {
+        auto *quick = new QWidget(this);
+        quick->setObjectName(QStringLiteral("KritaEXNewDocumentCards"));
+        auto *columns = new QVBoxLayout(quick);
+        columns->setContentsMargins(4, 4, 4, 4);
+        columns->setSpacing(6);
+        auto *modes = new QHBoxLayout;
+        auto *mode = new QComboBox(quick);
+        mode->setObjectName(QStringLiteral("KritaEXNewDocumentMode"));
+        mode->addItem(i18n("Drawing"));
+        mode->addItem(QStringLiteral("Animator"));
+        modes->addWidget(mode, 1);
+        auto *fpsLabel = new QLabel(i18n("FPS"), quick);
+        auto *fps = new QSpinBox(quick);
+        fps->setObjectName(QStringLiteral("KritaEXNewDocumentFPS"));
+        fps->setRange(1, 120);
+        fps->setValue(24);
+        modes->addWidget(fpsLabel);
+        modes->addWidget(fps);
+        fpsLabel->hide();
+        fps->hide();
+        connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), this, [fpsLabel, fps](int index) {
+            fpsLabel->setVisible(index == 1);
+            fps->setVisible(index == 1);
+        });
+        columns->addLayout(modes);
+        auto *heading = new QLabel(i18n("Document Presets"), quick);
+        heading->setObjectName(QStringLiteral("exNewHeading"));
+        columns->addWidget(heading);
+        auto *grid = new QGridLayout;
+        grid->setSpacing(6);
+        const struct { QString name; int width, height; } presets[] = {
+            {i18n("HD"), 1280, 720}, {i18n("Full HD"), 1920, 1080}, {i18n("4K"), 3840, 2160},
+            {i18n("Square"), 2048, 2048}, {i18n("Vertical"), 1080, 1920}, {i18n("A4"), 2480, 3508}
+        };
+        auto *lock = new QCheckBox(i18n("Link proportions"), quick);
+        for (int index = 0; index < 6; ++index) {
+            const int width = presets[index].width;
+            const int height = presets[index].height;
+            const auto name = presets[index].name;
+            auto *tile = new QPushButton(QStringLiteral("%1\n%2 × %3").arg(name).arg(width).arg(height), quick);
+            tile->setObjectName(QStringLiteral("KritaEXPreset%1").arg(index));
+            tile->setMinimumHeight(46);
+            tile->setAutoDefault(false);
+            grid->addWidget(tile, index / 3, index % 3);
+            connect(tile, &QPushButton::clicked, this, [this, width, height, lock] {
+                const bool linked = lock->isChecked();
+                lock->setChecked(false);
+                const KoUnit pixel(KoUnit::Pixel, doubleResolution->value() / 72.0);
+                cmbWidthUnit->setCurrentIndex(pixel.indexInListForUi(KoUnit::ListAll));
+                cmbHeightUnit->setCurrentIndex(pixel.indexInListForUi(KoUnit::ListAll));
+                widthUnitChanged(cmbWidthUnit->currentIndex());
+                heightUnitChanged(cmbHeightUnit->currentIndex());
+                doubleWidth->setValue(width);
+                doubleHeight->setValue(height);
+                lock->setChecked(linked);
+            });
+        }
+        columns->addLayout(grid);
+        auto *background = new QHBoxLayout;
+        auto *white = new QPushButton(i18n("White Background"), quick);
+        auto *clear = new QPushButton(i18n("Transparent"), quick);
+        white->setAutoDefault(false);
+        clear->setAutoDefault(false);
+        background->addWidget(white);
+        background->addWidget(clear);
+        background->addWidget(lock);
+        columns->addLayout(background);
+        connect(white, &QPushButton::clicked, this, [this] {
+            KoColor color(KoColorSpaceRegistry::instance()->rgb8());
+            color.fromQColor(Qt::white);
+            cmbColor->setColor(color);
+            setBackgroundOpacity(255);
+        });
+        connect(clear, &QPushButton::clicked, this, [this] { setBackgroundOpacity(0); });
+        // Update the existing native dimension fields rather than maintaining
+        // parallel state. The original DPI/profile/template tabs remain available.
+        auto *busy = new QObject(lock);
+        busy->setProperty("updating", false);
+        busy->setProperty("ratio", 1.0);
+        connect(lock, &QCheckBox::toggled, this, [this, busy](bool value) {
+            if (value) busy->setProperty("ratio", doubleWidth->value() / qMax(1.0, doubleHeight->value()));
+        });
+        connect(doubleWidth, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, lock, busy](double value) {
+            if (!lock->isChecked() || busy->property("updating").toBool() ||
+                m_widthUnit.type() != KoUnit::Pixel || m_heightUnit.type() != KoUnit::Pixel) return;
+            busy->setProperty("updating", true);
+            doubleHeight->setValue(value / busy->property("ratio").toDouble());
+            busy->setProperty("updating", false);
+        });
+        connect(doubleHeight, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, lock, busy](double value) {
+            if (!lock->isChecked() || busy->property("updating").toBool() ||
+                m_widthUnit.type() != KoUnit::Pixel || m_heightUnit.type() != KoUnit::Pixel) return;
+            busy->setProperty("updating", true);
+            doubleWidth->setValue(value * busy->property("ratio").toDouble());
+            busy->setProperty("updating", false);
+        });
+        auto *remember = new QCheckBox(i18n("Remember my last settings"), quick);
+        remember->setObjectName(QStringLiteral("KritaEXRememberNewDocument"));
+        remember->setChecked(true);
+        columns->addWidget(remember);
+        quick->setStyleSheet(QStringLiteral(
+            "QWidget#KritaEXNewDocumentCards { background: palette(window); }"
+            "QLabel#exNewHeading { font-weight: bold; border-left: 3px solid palette(highlight); padding-left: 7px; }"
+            "QPushButton { background: palette(button); border:1px solid palette(mid); border-radius:8px; padding:5px; }"
+            "QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }"
+            "QPushButton:pressed { background: palette(highlight); color: palette(highlighted-text); }"));
+        verticalLayout->insertWidget(0, quick);
+    }
 }
 
 void KisCustomImageWidget::showEvent(QShowEvent *)
@@ -271,9 +395,21 @@ void KisCustomImageWidget::createImage()
     newDialogConfirmationButtonBox->button(QDialogButtonBox::Ok)->setEnabled(false);
     KisDocument *doc = createNewImage();
     if (doc) {
+        const auto *mode = findChild<QComboBox *>(QStringLiteral("KritaEXNewDocumentMode"));
+        const auto *fps = findChild<QSpinBox *>(QStringLiteral("KritaEXNewDocumentFPS"));
+        const bool animator = mode && mode->currentIndex() == 1;
+        if (animator && fps && doc->image()) doc->image()->animationInterface()->setFramerate(fps->value());
         doc->setModified(false);
+        QPointer<KisMainWindow> window(KisPart::instance()->currentMainwindow());
         Q_EMIT m_openPane->documentSelected(doc);
         m_openPane->accept();
+        if (animator && window) {
+            QTimer::singleShot(0, window.data(), [window] {
+                if (!window) return;
+                auto *action = window->actionCollection()->action(QStringLiteral("kritaex_animation_workspace"));
+                if (action && action->isEnabled() && !action->isChecked()) action->trigger();
+            });
+        }
     } else {
         newDialogConfirmationButtonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
     }
@@ -339,6 +475,8 @@ KisDocument* KisCustomImageWidget::createNewImage()
 
     doc->newImage(txtName->text(), width, height, cs, bgColor, bgStyle, intNumLayers->value(), txtDescription->toPlainText(), resolution);
 
+    const auto *remember = findChild<QCheckBox *>(QStringLiteral("KritaEXRememberNewDocument"));
+    if (remember && !remember->isChecked()) return doc;
     KisConfig cfg(false);
     cfg.setNumDefaultLayers(m_dialogType, intNumLayers->value());
     cfg.setDefaultBackgroundOpacity(m_dialogType, backgroundOpacity());

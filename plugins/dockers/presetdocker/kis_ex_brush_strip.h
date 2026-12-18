@@ -47,6 +47,7 @@ private:
     QMetaObject::Connection m_presetConnection;
     QMetaObject::Connection m_toolConnection;
     QMetaObject::Connection m_correctorConnection;
+    QMetaObject::Connection m_correctorDistanceConnection;
     QPointer<KoToolBase> m_correctorTool;
     KisDoubleSliderSpinBox *m_size = nullptr;
     KisDoubleSliderSpinBox *m_opacity = nullptr;
@@ -57,6 +58,7 @@ private:
     QToolButton *m_clearPreview = nullptr;
     KisScratchPad *m_brushPreview = nullptr;
     QToolButton *m_corrector = nullptr;
+    KisDoubleSliderSpinBox *m_correctorDistance = nullptr;
     QListView *m_view = nullptr;
     QLabel *m_empty = nullptr;
     KisTagFilterResourceProxyModel *m_presets = nullptr;
