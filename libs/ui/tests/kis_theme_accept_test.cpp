@@ -7,6 +7,8 @@
 #include <QDialogButtonBox>
 #include <QMenu>
 #include <QPointer>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -85,6 +87,19 @@ private Q_SLOTS:
         QPointer<KisMainWindow> window(KisPart::instance()->currentMainwindow());
         QVERIFY(window);
         QTRY_VERIFY(window->isVisible());
+        if (qEnvironmentVariableIsSet("KRITAEX_THEME_VERIFY_RESTART")) {
+            startupCheckpoint("Fresh process: verifying the color applied before restart");
+            KConfigGroup restartGroup(KSharedConfig::openConfig(), "theme");
+            QCOMPARE(restartGroup.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
+            QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), QColor(QStringLiteral("#27a6ed")));
+            // Restore the test profile to its default, not the user's profile.
+            auto *menuAction = window->actionCollection()->action(QStringLiteral("theme_menu"));
+            QVERIFY(menuAction && menuAction->menu() && menuAction->menu()->actions().size() >= 2);
+            menuAction->menu()->actions().at(1)->trigger();
+            QTRY_COMPARE(restartGroup.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+            QVERIFY(window->close());
+            return;
+        }
         startupCheckpoint("Validating welcome screen and creating a document");
         const auto welcome = window->findChild<KisWelcomePageWidget *>();
         QVERIFY(welcome);
@@ -159,11 +174,24 @@ private Q_SLOTS:
         QCOMPARE(qApp->palette().color(QPalette::Highlight), requested);
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
 
-        actions.at(1)->trigger();
-        QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+        group.sync();
         document->setModified(false);
         QVERIFY(window->close());
         QTRY_VERIFY(window.isNull() || !window->isVisible());
+
+        // Same native runtime and test profile, but a fresh process which
+        // must read the persisted scheme rather than reuse a Qt palette.
+        startupCheckpoint("Launching a fresh application process");
+        QProcess restart;
+        auto restartEnvironment = QProcessEnvironment::systemEnvironment();
+        restartEnvironment.insert(QStringLiteral("KRITAEX_THEME_VERIFY_RESTART"), QStringLiteral("1"));
+        restart.setProcessEnvironment(restartEnvironment);
+        restart.setProcessChannelMode(QProcess::MergedChannels);
+        restart.start(QCoreApplication::applicationFilePath(), {QStringLiteral("-v1")});
+        QVERIFY2(restart.waitForStarted(), qPrintable(restart.errorString()));
+        QVERIFY2(restart.waitForFinished(100000), qPrintable(restart.errorString()));
+        const QByteArray result = restart.readAll();
+        QVERIFY2(restart.exitStatus() == QProcess::NormalExit && restart.exitCode() == 0, result.constData());
 #endif
     }
 };
@@ -181,7 +209,10 @@ int main(int argc, char *argv[])
     startupCheckpoint("main: before Qt resources");
     Q_INIT_RESOURCE(krita);
     startupCheckpoint("main: before KisApplication");
-    KisApplication app(QStringLiteral("org.krita.KritaEX.ThemeAcceptTest"), appArgc, appArgv);
+    const QString instanceKey = qEnvironmentVariableIsSet("KRITAEX_THEME_VERIFY_RESTART")
+        ? QStringLiteral("org.krita.KritaEX.ThemeAcceptTest.Restart")
+        : QStringLiteral("org.krita.KritaEX.ThemeAcceptTest");
+    KisApplication app(instanceKey, appArgc, appArgv);
     startupCheckpoint("main: after KisApplication");
     app.setApplicationName(QStringLiteral("krita"));
     KisConfig(false).disableOpenGL(); // CI must not depend on the video driver.
