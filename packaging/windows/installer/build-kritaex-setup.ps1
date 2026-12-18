@@ -139,6 +139,7 @@ public static class KritaExSmokeWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
 }
 '@
     $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
@@ -197,6 +198,9 @@ public static class KritaExSmokeWindow {
         Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
         Write-Warning "First-launch window capture unavailable: $_"
     }
+    # Get-Process discovers an existing child and may otherwise discard its
+    # last system handle before ExitCode is read. Keep it open across GUI shutdown.
+    $processHandle = $gui.Handle
     $gui.Refresh()
     $closePosted = $gui.CloseMainWindow()
     Add-Content -LiteralPath $firstRunLog -Value "Close request posted: $closePosted; PID: $($gui.Id)"
@@ -205,9 +209,15 @@ public static class KritaExSmokeWindow {
         Add-Content -LiteralPath $firstRunLog -Value "Still running: title='$($gui.MainWindowTitle)'; HWND=$($gui.MainWindowHandle); responding=$($gui.Responding)"
         throw 'First-launch application did not exit after closing its workspace'
     }
-    Add-Content -LiteralPath $firstRunLog -Value "Exit code: $($gui.ExitCode)"
-    if (!$closePosted -or $gui.ExitCode -ne 0) {
-        throw "First-launch workspace did not close cleanly (exit code $($gui.ExitCode))"
+    [uint32]$exitCode = 0
+    if (![KritaExSmokeWindow]::GetExitCodeProcess($processHandle, [ref]$exitCode)) {
+        $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "Could not verify the installed KritaEX exit code (Windows error $errorCode)"
+    }
+    Add-Content -LiteralPath $firstRunLog -Value "Exit code: $exitCode"
+    $gui.Dispose()
+    if (!$closePosted -or $exitCode -ne 0) {
+        throw "First-launch workspace did not close cleanly (exit code $exitCode)"
     }
 } finally {
     foreach ($process in @(Get-SmokeGuiProcess)) { if (!$process.HasExited) { $process.Kill($true) } }
