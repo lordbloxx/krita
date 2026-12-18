@@ -100,7 +100,7 @@ public:
         }
         if (role == Qt::DecorationRole && hasKey) {
             if (const auto *cached = thumbnails.object(time)) return *cached;
-            const auto node = source->nodeAt(src);
+            KisNodeSP node = source->nodeAt(src);
             if (!node) return {};
             // Allocate thumbnails only when the delegate paints a real raster
             // keyframe, never for the entire clip or hidden classic mode.
