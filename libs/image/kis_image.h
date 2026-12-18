@@ -1195,6 +1195,18 @@ public:
     void initialRefreshGraph();
 
     /**
+     * Recompose one bounded, off-stage projection request at full resolution.
+     * Coordinates are in image pixels (including negative coordinates). This is
+     * for a view to ask for a missing or dirty portion outside the export stage.
+     * It changes neither bounds() nor editable layer data. A caller repainting
+     * an extended view must re-request dirty regions after subsequent edits.
+     * Returns false for unavailable modes, invalid geometry, or an oversized
+     * request; callers can split requests into patches of at most 1024 x 1024.
+     * Intended for the document thread, like refreshGraphAsync().
+     */
+    bool requestOffstageProjection(const QRect &rect);
+
+    /**
      * Adds a spontaneous job to the updates queue.
      *
      * A spontaneous job may do some trivial tasks in the background,

@@ -783,6 +783,11 @@ void KisPaintopBox::slotUpdateOptionsWidgetPopup()
     m_optionWidget->setImage(m_viewManager->image());
 }
 
+bool KisPaintopBox::supportsCompactBrushPreview() const
+{
+    return m_optionWidget && m_optionWidget->supportScratchBox();
+}
+
 void KisPaintopBox::togglePresetEditor()
 {
     m_brushEditorPopupButton->showPopupWidget();

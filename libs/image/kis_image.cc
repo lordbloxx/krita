@@ -17,6 +17,7 @@
 #include <QSize>
 #include <QDateTime>
 #include <QRect>
+#include <QRegion>
 
 #include <klocalizedstring.h>
 
@@ -2278,6 +2279,31 @@ void KisImage::initialRefreshGraph()
 
     refreshGraphAsync(0, bounds(), QRect());
     waitForDone();
+}
+
+bool KisImage::requestOffstageProjection(const QRect &rect)
+{
+    // Only the explicit extended-view path requests these pixels. Do not
+    // enlarge the stage or send unbounded work to the rendering scheduler.
+    constexpr int maxPatchSide = 1024;
+    if (!rect.isValid() || rect.width() > maxPatchSide || rect.height() > maxPatchSide ||
+        currentLevelOfDetail() != 0 || wrapAroundModePermitted()) {
+        return false;
+    }
+
+    const QRegion offstage = QRegion(rect).subtracted(QRegion(bounds()));
+    if (offstage.isEmpty()) return false;
+
+    QVector<QRect> patches;
+    patches.reserve(offstage.rectCount());
+    for (const QRect &patch : offstage) {
+        patches.append(patch);
+    }
+
+    // Don't clip layer/filter input to the stage, or to a viewport patch:
+    // masks which sample across the patch boundary need their normal halo.
+    refreshGraphAsync(m_d->rootLayer, patches, QRect(), KisProjectionUpdateFlag::DontInvalidateFrames);
+    return true;
 }
 
 void KisImage::refreshGraphAsync(KisNodeSP root, const QVector<QRect> &rects, const QRect &cropRect, KisProjectionUpdateFlags flags)

@@ -7,6 +7,7 @@ set(KRITA_ANIMATIONDOCKER_SOURCES
 
     KisAnimationPlaybackControlsModel.cpp
     KisAnimTimelineDocker.cpp
+    KisEXAnimationFilmstrip.cpp
     KisAnimTimelineFramesModel.cpp
     KisAnimTimelineFramesView.cpp
     KisAnimTimelineFrameDelegate.cpp

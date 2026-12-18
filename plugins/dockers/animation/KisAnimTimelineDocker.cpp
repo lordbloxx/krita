@@ -17,6 +17,8 @@
 #include "QMenu"
 #include "QWidgetAction"
 #include <QActionGroup>
+#include <QStackedWidget>
+#include <QTabBar>
 
 #include "krita_utils.h"
 #include "kis_canvas2.h"
@@ -42,6 +44,7 @@
 
 #include "KisAnimTimelineFramesModel.h"
 #include "KisAnimTimelineFramesView.h"
+#include "KisEXAnimationFilmstrip.h"
 #include "kis_time_span.h"
 #include "kis_animation_frame_cache.h"
 #include "kis_image_animation_interface.h"
@@ -297,6 +300,7 @@ struct KisAnimTimelineDocker::Private
         : framesModel(new KisAnimTimelineFramesModel(parent))
         , framesView(new KisAnimTimelineFramesView(parent))
         , titlebar(new KisAnimTimelineDockerTitlebar(parent))
+        , filmstrip(new KisEXAnimationFilmstrip(framesModel, parent))
         , mainWindow(nullptr)
     {
         framesView->setModel(framesModel);
@@ -311,6 +315,7 @@ struct KisAnimTimelineDocker::Private
     KisAnimTimelineFramesModel *framesModel;
     KisAnimTimelineFramesView *framesView;
     KisAnimTimelineDockerTitlebar *titlebar;
+    KisEXAnimationFilmstrip *filmstrip;
 
     QPointer<KisCanvas2> canvas;
     KisPlaybackEngine *playbackEngine {nullptr};
@@ -326,7 +331,36 @@ KisAnimTimelineDocker::KisAnimTimelineDocker()
     : QDockWidget(i18n("Animation Timeline"))
     , m_d(new Private(this))
 {
-    setWidget(m_d->framesView);
+    auto *timeline = new QWidget(this);
+    auto *layout = new QVBoxLayout(timeline);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    auto *modes = new QTabBar(timeline);
+    modes->setObjectName(QStringLiteral("KritaEXAnimationTimelineModes"));
+    modes->setAccessibleName(i18n("Timeline view"));
+    modes->setExpanding(false);
+    modes->addTab(i18nc("@title:tab", "Classic Timeline"));
+    modes->addTab(i18nc("@title:tab", "Frame Strip"));
+    layout->addWidget(modes);
+    auto *views = new QStackedWidget(timeline);
+    views->addWidget(m_d->framesView);
+    views->addWidget(m_d->filmstrip);
+    layout->addWidget(views);
+    setWidget(timeline);
+
+    const int initialMode = KisConfig(true).readEntry(QStringLiteral("KritaEXTimelineFilmstrip"), false) ? 1 : 0;
+    modes->setCurrentIndex(initialMode);
+    views->setCurrentIndex(initialMode);
+    connect(modes, &QTabBar::currentChanged, this, [views](int mode) {
+        views->setCurrentIndex(mode);
+        KisConfig(false).writeEntry(QStringLiteral("KritaEXTimelineFilmstrip"), mode == 1);
+    });
+    connect(m_d->filmstrip, &KisEXAnimationFilmstrip::playbackRequested, this, [this] {
+        if (m_d->playbackEngine && m_d->canvas && m_d->canvas->image()) togglePlayback();
+    });
+    connect(m_d->filmstrip, &KisEXAnimationFilmstrip::seekRequested, this, [this](int frame) {
+        if (m_d->playbackEngine && m_d->canvas && m_d->canvas->image()) m_d->playbackEngine->seek(frame);
+    });
 
     // Titlebar Widget..
     setTitleBarWidget(m_d->titlebar);
@@ -406,6 +440,9 @@ void KisAnimTimelineDocker::setCanvas(KoCanvasBase * canvas)
         }
     }
 
+    m_d->filmstrip->setCurrentFrame(-1);
+    m_d->filmstrip->setPlaybackRunning(false);
+
     m_d->canvas = dynamic_cast<KisCanvas2*>(canvas);
     setEnabled(m_d->canvas != 0);
     m_d->framesView->slotCanvasUpdate(m_d->canvas);
@@ -460,7 +497,10 @@ void KisAnimTimelineDocker::setCanvas(KoCanvasBase * canvas)
                     m_d->canvas, SIGNAL(sigCanvasEngineChanged()),
                     this, SLOT(updateFrameCache()));
 
-        m_d->titlebar->transport->setPlaying(m_d->canvas->animationState()->playbackState() == PlaybackState::PLAYING);
+        const bool playing = m_d->canvas->animationState()->playbackState() == PlaybackState::PLAYING;
+        m_d->titlebar->transport->setPlaying(playing);
+        m_d->filmstrip->setPlaybackRunning(playing);
+        updateFrameRegister();
 
         m_d->titlebar->volumeSlider->setValue(m_d->framesModel->audioVolume() * 100.0);
 
@@ -497,6 +537,7 @@ void KisAnimTimelineDocker::setCanvas(KoCanvasBase * canvas)
         });
         connect(m_d->canvas->animationState(), &KisCanvasAnimationState::sigPlaybackStateChanged, this, [this](PlaybackState state){
             m_d->titlebar->transport->setPlaying(state == PlaybackState::PLAYING);
+            m_d->filmstrip->setPlaybackRunning(state == PlaybackState::PLAYING);
         });
 
         connect(m_d->canvas->animationState(), &KisCanvasAnimationState::sigPlaybackStatisticsUpdated,
@@ -606,7 +647,7 @@ void KisAnimTimelineDocker::updateFrameCache()
 
 void KisAnimTimelineDocker::updateFrameRegister()
 {
-    if (!m_d->canvas && !m_d->canvas->image()) {
+    if (!m_d->canvas || !m_d->canvas->image()) {
         return;
     }
 
@@ -614,6 +655,7 @@ void KisAnimTimelineDocker::updateFrameRegister()
 
     QSignalBlocker blocker(m_d->titlebar->frameRegister);
     m_d->titlebar->frameRegister->setValue(frame);
+    m_d->filmstrip->setCurrentFrame(frame);
 }
 
 void KisAnimTimelineDocker::updatePlaybackStatistics()

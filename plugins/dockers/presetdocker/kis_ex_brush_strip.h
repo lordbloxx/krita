@@ -7,6 +7,7 @@
 #include <kis_canvas2.h>
 
 class QLabel;
+class KisScratchPad;
 class QListView;
 class QModelIndex;
 class QToolButton;
@@ -35,6 +36,8 @@ private:
     void buildStrip();
     QWidget *buildBrushControls(QWidget *parent);
     KisCanvasResourceProvider *brushResources() const;
+    QWidget *buildBrushSettings(QWidget *parent);
+    void updateBrushPreview();
     void syncBrushControls();
     void bindCorrectorToActiveTool();
     void syncPreset();
@@ -47,6 +50,12 @@ private:
     QPointer<KoToolBase> m_correctorTool;
     KisDoubleSliderSpinBox *m_size = nullptr;
     KisDoubleSliderSpinBox *m_opacity = nullptr;
+    KisDoubleSliderSpinBox *m_flow = nullptr;
+    QToolButton *m_brushSettingsToggle = nullptr;
+    QWidget *m_brushSettings = nullptr;
+    QWidget *m_previewHost = nullptr;
+    QToolButton *m_clearPreview = nullptr;
+    KisScratchPad *m_brushPreview = nullptr;
     QToolButton *m_corrector = nullptr;
     QListView *m_view = nullptr;
     QLabel *m_empty = nullptr;

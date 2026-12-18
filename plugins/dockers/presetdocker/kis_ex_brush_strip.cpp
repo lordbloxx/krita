@@ -36,6 +36,7 @@
 #include <kis_config.h>
 #include <kis_image_config.h>
 #include <kis_paintop_box.h>
+#include <kis_scratch_pad.h>
 #include <kis_slider_spin_box.h>
 #include <tool/kis_smoothing_options.h>
 
@@ -183,6 +184,14 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     m_corrector->setCheckable(true);
     m_corrector->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(m_corrector);
+
+    m_brushSettingsToggle = new QToolButton(bar);
+    m_brushSettingsToggle->setObjectName(QStringLiteral("KritaExBrushSettingsToggle"));
+    m_brushSettingsToggle->setText(i18n("Brush Settings"));
+    m_brushSettingsToggle->setToolTip(i18n("Show flow, a test stroke area and advanced brush options."));
+    m_brushSettingsToggle->setCheckable(true);
+    m_brushSettingsToggle->setFocusPolicy(Qt::StrongFocus);
+    layout->addWidget(m_brushSettingsToggle);
     layout->addStretch();
 
     connect(m_corrector, &QToolButton::clicked, this, [this](bool checked) {
@@ -198,6 +207,85 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     return bar;
 }
 
+QWidget *KisExBrushStrip::buildBrushSettings(QWidget *parent)
+{
+    auto *panel = new QWidget(parent);
+    panel->setObjectName(QStringLiteral("KritaExBrushSettings"));
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 2, 0, 2);
+    layout->setSpacing(4);
+    auto *tools = new QHBoxLayout();
+    layout->addLayout(tools);
+
+    m_flow = new KisDoubleSliderSpinBox(panel);
+    m_flow->setObjectName(QStringLiteral("KritaExBrushFlow"));
+    m_flow->setAccessibleName(i18n("Brush flow"));
+    m_flow->setPrefix(i18nc("@label brush flow", "Flow: "));
+    m_flow->setSuffix(i18nc("@label percent unit", "%"));
+    m_flow->setRange(0.0, 100.0, 1);
+    m_flow->setSingleStep(5.0);
+    m_flow->setMaximumWidth(150);
+    tools->addWidget(m_flow);
+    connect(m_flow, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+        auto *resources = brushResources();
+        if (resources && resources->currentPreset()) {
+            resources->setFlow(value / 100.0);
+        }
+    });
+
+    tools->addStretch();
+    m_clearPreview = new QToolButton(panel);
+    m_clearPreview->setText(i18n("Clear Test Area"));
+    m_clearPreview->hide();
+    tools->addWidget(m_clearPreview);
+    connect(m_clearPreview, &QToolButton::clicked, this, [this] {
+        if (m_brushPreview) m_brushPreview->fillDefault();
+    });
+
+    auto *advanced = new QToolButton(panel);
+    advanced->setText(i18n("Engine Settings…"));
+    advanced->setToolTip(i18n("Open the current brush engine's settings and supported pressure and texture options."));
+    tools->addWidget(advanced);
+    connect(advanced, &QToolButton::clicked, this, [this] {
+        auto *view = m_canvas ? m_canvas->viewManager() : nullptr;
+        auto *box = view ? view->paintOpBox() : nullptr;
+        if (box && brushResources()) box->togglePresetEditor();
+    });
+
+    m_previewHost = new QWidget(panel);
+    auto *previewLayout = new QVBoxLayout(m_previewHost);
+    previewLayout->setContentsMargins(0, 0, 0, 0);
+    m_previewHost->hide();
+    layout->addWidget(m_previewHost);
+    panel->hide();
+    connect(m_brushSettingsToggle, &QToolButton::toggled, this, [this](bool expanded) {
+        m_brushSettings->setVisible(expanded);
+        if (expanded) updateBrushPreview();
+    });
+    return panel;
+}
+
+void KisExBrushStrip::updateBrushPreview()
+{
+    if (!m_brushSettingsToggle || !m_brushSettingsToggle->isChecked()) return;
+    auto *resources = brushResources();
+    auto *view = m_canvas ? m_canvas->viewManager() : nullptr;
+    auto *box = view ? view->paintOpBox() : nullptr;
+    const bool supported = resources && resources->currentPreset() && box && box->supportsCompactBrushPreview();
+    if (supported && !m_brushPreview) {
+        m_brushPreview = new KisScratchPad(m_previewHost);
+        m_brushPreview->setObjectName(QStringLiteral("KritaExBrushTestArea"));
+        m_brushPreview->setAccessibleName(i18n("Brush test area"));
+        m_brushPreview->setMinimumHeight(72);
+        m_brushPreview->setMaximumHeight(96);
+        m_previewHost->layout()->addWidget(m_brushPreview);
+        m_brushPreview->setupScratchPad(resources, Qt::white);
+        m_brushPreview->setCanvasZoomLink(false);
+    }
+    m_previewHost->setVisible(supported);
+    m_clearPreview->setVisible(supported);
+}
+
 KisCanvasResourceProvider *KisExBrushStrip::brushResources() const
 {
     const auto *canvas = m_canvas.data();
@@ -208,20 +296,24 @@ KisCanvasResourceProvider *KisExBrushStrip::brushResources() const
 
 void KisExBrushStrip::syncBrushControls()
 {
-    if (!m_size || !m_opacity) return;
+    if (!m_size || !m_opacity || !m_flow) return;
     auto *resources = brushResources();
     const bool hasPreset = resources && resources->currentPreset();
     m_size->setEnabled(hasPreset);
     m_opacity->setEnabled(hasPreset);
+    m_flow->setEnabled(hasPreset);
     if (!hasPreset) return;
 
     // Edits from shortcuts, the ordinary toolbar or a new preset must not feed back into the provider.
     const QSignalBlocker sizeBlock(m_size);
     const QSignalBlocker opacityBlock(m_opacity);
+    const QSignalBlocker flowBlock(m_flow);
     const qreal size = resources->size();
     const qreal opacity = resources->opacity();
     if (qIsFinite(size)) m_size->setValue(size);
     if (qIsFinite(opacity)) m_opacity->setValue(opacity * 100.0);
+    const qreal flow = resources->flow();
+    if (qIsFinite(flow)) m_flow->setValue(flow * 100.0);
 }
 
 void KisExBrushStrip::bindCorrectorToActiveTool()
@@ -266,6 +358,8 @@ void KisExBrushStrip::buildStrip()
     auto *layout = new QVBoxLayout(container);
     layout->setSpacing(3);
     layout->addWidget(buildBrushControls(container));
+    m_brushSettings = buildBrushSettings(container);
+    layout->addWidget(m_brushSettings);
 
     m_presets = new KisTagFilterResourceProxyModel(ResourceType::PaintOpPresets, container);
     m_presets->setFilterInCurrentTag(true);
@@ -467,15 +561,23 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
 {
     disconnect(m_presetConnection);
     disconnect(m_toolConnection);
-    m_canvas = dynamic_cast<KisCanvas2 *>(canvas);
+    auto *nextCanvas = dynamic_cast<KisCanvas2 *>(canvas);
+    if (m_canvas != nextCanvas || !nextCanvas) {
+        delete m_brushPreview;
+        m_brushPreview = nullptr;
+    }
+    m_canvas = nextCanvas;
     auto *manager = m_canvas ? m_canvas->resourceManager() : nullptr;
     setEnabled(manager != nullptr);
     if (manager) {
         m_presetConnection = connect(manager, &KoCanvasResourceProvider::canvasResourceChanged, this,
                                      [this](int key, const QVariant &) {
-            if (key == KoCanvasResource::CurrentPaintOpPreset) syncPreset();
+            if (key == KoCanvasResource::CurrentPaintOpPreset) {
+                syncPreset();
+                updateBrushPreview();
+            }
             if (key == KoCanvasResource::CurrentPaintOpPreset || key == KoCanvasResource::Size
-                || key == KoCanvasResource::Opacity) {
+                || key == KoCanvasResource::Opacity || key == KoCanvasResource::Flow) {
                 syncBrushControls();
             }
         });
@@ -488,6 +590,7 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
     syncPreset();
     syncBrushControls();
     bindCorrectorToActiveTool();
+    updateBrushPreview();
 }
 
 void KisExBrushStrip::unsetCanvas()

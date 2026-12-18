@@ -98,6 +98,7 @@ public:
     ~KisPaintopBox() override;
 
     void restoreResource(KoResourceSP resource);
+    bool supportsCompactBrushPreview() const;
     /**
      * Update the option widgets to the argument ones, removing the currently set widgets.
      */
@@ -115,6 +116,7 @@ public Q_SLOTS:
     void slotCanvasResourceChangeAttempted(int key, const QVariant &value);
     void slotCanvasResourceChanged(int key, const QVariant& v);
     void resourceSelected(KoResourceSP resource);
+    void togglePresetEditor();
 
     /// This should take care of creating a new brush preset from scratch
     /// It will either load the default brush preset for the engine,
@@ -177,7 +179,6 @@ private Q_SLOTS:
 
     void slotUpdateOptionsWidgetPopup();
 
-    void togglePresetEditor();
     void updatePresetConfig();
 
 private:

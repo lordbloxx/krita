@@ -165,6 +165,33 @@ void KisKraSaverTest::testOffstagePaintRoundTripAndPngBounds()
     QCOMPARE(reopenedDevice->pixel(QPoint(48, 33)).toQColor(), QColor(Qt::blue));
     QCOMPARE(reopenedDevice->pixel(QPoint(13, 9)).toQColor(), QColor(Qt::red));
 
+    // A second visible layer forces real composition instead of the
+    // single-layer fast path returning that layer's own paint device.
+    KisImageSP reopenedImage = reopened->image();
+    KisPaintLayerSP overlay = new KisPaintLayer(reopenedImage, "offstage overlay", OPACITY_OPAQUE_U8);
+    reopenedImage->addNode(overlay, reopenedImage->root(), reopenedLayer);
+    const QRect overlap(-3, 2, 2, 3);
+    overlay->paintDevice()->fill(overlap, blue);
+    overlay->setDirty(overlap);
+    reopenedImage->waitForDone();
+
+    QVERIFY(!reopenedImage->requestOffstageProjection(stage));
+    QVERIFY(!reopenedImage->requestOffstageProjection(QRect(-1025, 0, 1025, 24)));
+    QVERIFY(reopenedImage->requestOffstageProjection(QRect(-5, 0, 10, 12)));
+    QVERIFY(reopenedImage->requestOffstageProjection(QRect(44, 31, 9, 6)));
+    reopenedImage->waitForDone();
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::blue));
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(48, 33)).toQColor(), QColor(Qt::blue));
+    QCOMPARE(reopenedImage->bounds(), stage);
+
+    // Refresh a dirty patch after editing; the stage and the underlying layer stay intact.
+    overlay->paintDevice()->fill(overlap, red);
+    overlay->setDirty(overlap);
+    QVERIFY(reopenedImage->requestOffstageProjection(overlap));
+    reopenedImage->waitForDone();
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::red));
+    QCOMPARE(reopenedDevice->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::green));
+
     // Ordinary PNG export must keep the stage dimensions and place the visible side of the crossing mark correctly.
     QVERIFY(reopened->exportDocumentSync(pngPath, "image/png"));
     const QImage png(pngPath);
