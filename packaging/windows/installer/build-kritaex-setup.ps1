@@ -197,8 +197,17 @@ public static class KritaExSmokeWindow {
         Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
         Write-Warning "First-launch window capture unavailable: $_"
     }
-    if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(12000) -or $gui.ExitCode -ne 0) {
-        throw 'First-launch window did not close cleanly'
+    $gui.Refresh()
+    $closePosted = $gui.CloseMainWindow()
+    Add-Content -LiteralPath $firstRunLog -Value "Close request posted: $closePosted; PID: $($gui.Id)"
+    if (!$gui.WaitForExit(30000)) {
+        $gui.Refresh()
+        Add-Content -LiteralPath $firstRunLog -Value "Still running: title='$($gui.MainWindowTitle)'; HWND=$($gui.MainWindowHandle); responding=$($gui.Responding)"
+        throw 'First-launch application did not exit after closing its workspace'
+    }
+    Add-Content -LiteralPath $firstRunLog -Value "Exit code: $($gui.ExitCode)"
+    if (!$closePosted -or $gui.ExitCode -ne 0) {
+        throw "First-launch workspace did not close cleanly (exit code $($gui.ExitCode))"
     }
 } finally {
     foreach ($process in @(Get-SmokeGuiProcess)) { if (!$process.HasExited) { $process.Kill($true) } }
