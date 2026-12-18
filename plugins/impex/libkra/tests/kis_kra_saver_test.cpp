@@ -172,8 +172,12 @@ void KisKraSaverTest::testOffstagePaintRoundTripAndPngBounds()
     reopenedImage->addNode(overlay, reopenedImage->root(), reopenedLayer);
     const QRect overlap(-3, 2, 2, 3);
     overlay->paintDevice()->fill(overlap, blue);
-    overlay->setDirty(overlap);
-    reopenedImage->waitForDone();
+    // Adding a second layer replaces the single-layer projection with a
+    // composite device. The fixture must render the stage, just as the
+    // document view does, before it exercises incremental offstage updates.
+    reopenedImage->initialRefreshGraph();
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(0, 3)).toQColor(), QColor(Qt::green));
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(13, 9)).toQColor(), QColor(Qt::red));
 
     QVERIFY(!reopenedImage->requestOffstageProjection(stage));
     QVERIFY(!reopenedImage->requestOffstageProjection(QRect(-1025, 0, 1025, 24)));
@@ -191,6 +195,11 @@ void KisKraSaverTest::testOffstagePaintRoundTripAndPngBounds()
     reopenedImage->waitForDone();
     QCOMPARE(reopenedImage->projection()->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::red));
     QCOMPARE(reopenedDevice->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::green));
+
+    // Offstage updates must leave the already-rendered stage intact without
+    // another full refresh, including before the PNG exporter reads it.
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(0, 3)).toQColor(), QColor(Qt::green));
+    QCOMPARE(reopenedImage->projection()->pixel(QPoint(13, 9)).toQColor(), QColor(Qt::red));
 
     // Ordinary PNG export must keep the stage dimensions and place the visible side of the crossing mark correctly.
     QVERIFY(reopened->exportDocumentSync(pngPath, "image/png"));
