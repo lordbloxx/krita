@@ -5,6 +5,8 @@
 #include <QColorDialog>
 #include <QFile>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QPixmap>
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
@@ -43,6 +45,15 @@ void startupCheckpoint(const char *message)
         log.write("\n");
     }
 }
+// Capture native widgets, not desktop contents or concept mock-ups.
+bool captureNativeWindow(QWidget *window, const QString &fileName)
+{
+    const QString output = qEnvironmentVariable("KRITAEX_UI_CAPTURE_DIR");
+    if (output.isEmpty()) return true;
+    const QPixmap contents = window->grab();
+    return !contents.isNull() && contents.save(QDir(output).filePath(fileName), "PNG");
+}
+
 #ifdef Q_OS_WIN
 // QtTest's stripped stack can report the nearest exported function rather than
 // the crashing one. Emit a relocatable address for offline symbol lookup.
@@ -102,6 +113,7 @@ private Q_SLOTS:
         const auto welcome = window->findChild<KisWelcomePageWidget *>();
         QVERIFY(welcome);
         QTRY_VERIFY(welcome->isVisible());
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("01-welcome.png")));
         auto *document = KisPart::instance()->createDocument();
         QVERIFY(document->newImage(QStringLiteral("Theme regression"), 64, 64,
                                    KoColorSpaceRegistry::instance()->rgb8(), KoColor(),
@@ -124,6 +136,7 @@ private Q_SLOTS:
         QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
         startupCheckpoint("Default theme persisted; preparing picker");
         const QPalette original = qApp->palette();
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("02-drawing-default.png")));
 
         QSignalSpy themeChanged(window.data(), &KisMainWindow::themeChanged);
         QVERIFY(themeChanged.isValid());
@@ -176,6 +189,7 @@ private Q_SLOTS:
             actions.at(1)->trigger();
             QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
         }
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("03-drawing-custom-color.png")));
         group.sync();
         document->setModified(false);
         QVERIFY(window->close());

@@ -149,6 +149,8 @@ jobs:
             }
           }
           try {
+            $env:KRITAEX_UI_CAPTURE_DIR = 'D:\ks\native-ui'
+            $null = New-Item -ItemType Directory -Force -Path $env:KRITAEX_UI_CAPTURE_DIR
             $env:KRITAEX_THEME_PRESERVE_FOR_RESTART = '1'
             Invoke-NativeThemeTest 'apply'
             Remove-Item Env:KRITAEX_THEME_PRESERVE_FOR_RESTART
@@ -187,6 +189,12 @@ jobs:
               }
             }
           }
+      - name: Upload native Windows interface captures
+        uses: actions/upload-artifact@v4
+        with:
+          name: KritaEX-Windows-native-ui
+          path: D:/ks/native-ui/*.png
+          if-no-files-found: error
       - name: Verify portable archive loads independently
         id: portable_smoke
         shell: pwsh
