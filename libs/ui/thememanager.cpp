@@ -441,20 +441,28 @@ bool ThemeManager::saveCustomColors(const QColor &seed)
     const QDir dir(KoResourcePaths::getAppDataLocation());
     const QString path = dir.filePath(QStringLiteral("color-schemes/KritaEX-%1.colors").arg(seed.name().mid(1)));
     const QPalette palette = exPalette(qApp->palette(), seed);
-    const auto rgb = [](const QColor &c) {
-        return QByteArray::number(c.red()) + ',' + QByteArray::number(c.green()) + ',' + QByteArray::number(c.blue());
+    // In QStringBuilder builds, an auto return of a + b would retain
+    // references to temporary QByteArrays from number(), past the return.
+    const auto rgb = [](const QColor &c) -> QByteArray {
+        QByteArray value = QByteArray::number(c.red());
+        value.append(',').append(QByteArray::number(c.green()));
+        value.append(',').append(QByteArray::number(c.blue()));
+        return value;
     };
 
     // Keep an ordinary KDE .colors file for previews and backwards compatibility.
-    QByteArray data = "[General]\nName=" + name.toUtf8() + "\nColorScheme=" + name.toUtf8()
-                     + "\n\n[KritaEX]\nAccent=" + seed.name().toLatin1() + '\n';
+    QByteArray data("[General]\nName=");
+    const QByteArray utf8Name = name.toUtf8();
+    data.append(utf8Name).append("\nColorScheme=").append(utf8Name);
+    data.append("\n\n[KritaEX]\nAccent=").append(seed.name().toLatin1()).append('\n');
+    const QByteArray accent = rgb(palette.highlight().color());
     const auto section = [&](const char *role, QPalette::ColorRole backgroundRole, QPalette::ColorRole foregroundRole) {
-        const QColor background = palette.color(QPalette::Active, backgroundRole);
-        const QColor foreground = palette.color(QPalette::Active, foregroundRole);
-        data += "\n[Colors:" + QByteArray(role) + "]\nBackgroundNormal=" + rgb(background)
-             + "\nBackgroundAlternate=" + rgb(background) + "\nForegroundNormal=" + rgb(foreground)
-             + "\nForegroundInactive=" + rgb(foreground) + "\nDecorationFocus=" + rgb(palette.highlight().color())
-             + "\nDecorationHover=" + rgb(palette.highlight().color()) + '\n';
+        const QByteArray background = rgb(palette.color(QPalette::Active, backgroundRole));
+        const QByteArray foreground = rgb(palette.color(QPalette::Active, foregroundRole));
+        data.append("\n[Colors:").append(role).append("]\nBackgroundNormal=").append(background);
+        data.append("\nBackgroundAlternate=").append(background).append("\nForegroundNormal=").append(foreground);
+        data.append("\nForegroundInactive=").append(foreground).append("\nDecorationFocus=").append(accent);
+        data.append("\nDecorationHover=").append(accent).append('\n');
     };
     section("Window", QPalette::Window, QPalette::WindowText);
     section("Complementary", QPalette::Window, QPalette::WindowText);
