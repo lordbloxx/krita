@@ -109,6 +109,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:KRITAEX_THEME_TRACE = '1'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
           $env:QT_QPA_PLATFORM = 'windows'
           $test = 'D:\ks\krita\_install\bin\KisThemeAcceptTest.exe'
           $env:KRITAEX_THEME_TEST_BOOT_LOG = 'D:\ks\theme-native-boot.log'
@@ -147,6 +148,30 @@ jobs:
               Get-Content $log.FullName
             }
             Remove-Item $test -ErrorAction SilentlyContinue
+            # The packaged DLL may have lost local symbols; use the DLL from
+            # the same link step before packaging touched it.
+            $faultLog = 'D:\ks\theme-native-error.log'
+            if (Test-Path $faultLog) {
+              $fault = Select-String -Path $faultLog -Pattern 'Native theme fault: .*[\\/]libkritaui\.dll \+ (0x[0-9a-fA-F]+)' | Select-Object -Last 1
+              if ($fault) {
+                $rva = $fault.Matches[0].Groups[1].Value
+                $buildDll = Get-ChildItem 'D:\ks\krita\_build' -Recurse -File -Filter libkritaui.dll | Select-Object -First 1
+                if ($buildDll) {
+                  $symbolizer = Join-Path $toolchain 'bin\llvm-symbolizer.exe'
+                  $symbolLog = 'D:\ks\theme-native-symbols.log'
+                  Write-Host "Symbolizing $($buildDll.FullName) at RVA $rva"
+                  & $symbolizer "--obj=$($buildDll.FullName)" --relative-address --demangle --inlines $rva | Tee-Object -FilePath $symbolLog
+                  $header = & $readobj --file-headers $buildDll.FullName
+                  $imageBase = $header | Select-String '^\s*ImageBase:\s*(0x[0-9A-Fa-f]+)\s*$' | Select-Object -First 1
+                  if ($imageBase) {
+                    $address = [Convert]::ToInt64($imageBase.Matches[0].Groups[1].Value.Substring(2), 16) + [Convert]::ToInt64($rva.Substring(2), 16)
+                    $start = '0x{0:x}' -f ($address - 32)
+                    $end = '0x{0:x}' -f ($address + 48)
+                    & (Join-Path $toolchain 'bin\llvm-objdump.exe') --disassemble --demangle "--start-address=$start" "--stop-address=$end" $buildDll.FullName | Tee-Object -FilePath $symbolLog -Append
+                  }
+                }
+              }
+            }
           }
       - name: Verify portable archive loads independently
         id: portable_smoke
