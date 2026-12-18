@@ -132,14 +132,31 @@ try {
     $env:LOCALAPPDATA = Join-Path $firstRunProfile 'Local'
     $null = New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA
     Remove-Item Env:QT_QPA_PLATFORM, Env:NOSPLASH -ErrorAction SilentlyContinue
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class KritaExSmokeWindow {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+}
+'@
     $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $gui = $null
     do {
         $candidates = @(Get-SmokeGuiProcess)
-        $gui = $candidates | Where-Object {
-            $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -match 'Krita\s*EX' -and $_.Responding
-        } | Select-Object -First 1
+        foreach ($candidate in $candidates) {
+            $handle = $candidate.MainWindowHandle
+            if ($handle -eq [IntPtr]::Zero -or $candidate.MainWindowTitle -notmatch 'Krita\s*EX' -or !$candidate.Responding) { continue }
+            $bounds = [KritaExSmokeWindow+Rect]::new()
+            if (![KritaExSmokeWindow]::GetWindowRect($handle, [ref]$bounds)) { continue }
+            # The 288x288 intro also carries the app title on Windows. Wait
+            # for the actual workspace, not a window that is about to vanish.
+            if (($bounds.Right - $bounds.Left) -lt 480 -or ($bounds.Bottom - $bounds.Top) -lt 320) { continue }
+            $gui = $candidate
+            break
+        }
         if (!$gui) { Start-Sleep -Milliseconds 300 }
     } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 75)
     if (!$gui) {
@@ -152,15 +169,6 @@ try {
     # captures and do not mistake a runner with unavailable window pixels for proof.
     try {
         Add-Type -AssemblyName System.Drawing.Common
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class KritaExSmokeWindow {
-    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-}
-'@
         $rect = [KritaExSmokeWindow+Rect]::new()
         if (![KritaExSmokeWindow]::GetWindowRect($gui.MainWindowHandle, [ref]$rect)) { throw 'Window size unavailable' }
         $width = $rect.Right - $rect.Left
