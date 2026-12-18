@@ -277,6 +277,7 @@ private:
     KisPaintOpPresetSP m_dedicatedEraserPreset;
     KisPaintOpPresetSP m_brushBeforeDedicatedEraser;
     qreal m_brushSizeBeforeDedicatedEraser {0.0};
+    bool m_togglingDedicatedEraser {false};
 
     QString m_eraserName;
     QString m_defaultPresetName;

@@ -36,6 +36,12 @@
 #include "KisMainWindow.h"
 #include "KisDocument.h"
 #include "KisView.h"
+#include "KisViewManager.h"
+#include "KisResourceServerProvider.h"
+#include "kis_paintop_box.h"
+#include "kis_canvas_resource_provider.h"
+#include <brushengine/kis_paintop_preset.h>
+#include <KoCompositeOpRegistry.h>
 #include "KisWelcomePageWidget.h"
 #include <QTimer>
 #include "kis_config.h"
@@ -170,6 +176,35 @@ private Q_SLOTS:
         QTRY_VERIFY(!welcome->isVisible());
         QTRY_COMPARE(window->activeView(), view);
 #ifdef Q_OS_WIN
+        startupCheckpoint("Checking E eraser and return to the previous brush");
+        auto *provider = view->viewManager()->canvasResourceProvider();
+        auto *paintBox = view->viewManager()->paintOpBox();
+        QVERIFY(provider && paintBox);
+        auto *erase = window->actionCollection()->action(QStringLiteral("erase_action"));
+        QVERIFY(erase);
+        const auto brush = KisResourceServerProvider::instance()->paintOpPresetServer()->resource(
+            "", "", QStringLiteral("b) Basic-5 Size Opacity"));
+        QVERIFY(brush && brush->valid());
+        paintBox->restoreResource(brush);
+        QTRY_VERIFY(provider->currentPreset() == brush);
+        provider->setEraserMode(false);
+        provider->setSize(37.0);
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            erase->trigger(); // The same QAction invoked by the E shortcut.
+            QTRY_VERIFY(provider->currentPreset() != brush);
+            QTRY_VERIFY(provider->currentCompositeOp() == COMPOSITE_ERASE);
+            QTRY_VERIFY(erase->isChecked());
+            // A duplicate pen notification must not discard the saved brush.
+            paintBox->slotInputDeviceChanged(KoInputDevice::invalid());
+            QTRY_VERIFY(provider->currentCompositeOp() == COMPOSITE_ERASE);
+            provider->setSize(19.0);
+            erase->trigger();
+            QTRY_VERIFY(provider->currentPreset() == brush);
+            QTRY_VERIFY(provider->currentCompositeOp() != COMPOSITE_ERASE);
+            QTRY_VERIFY(!provider->eraserMode() && !erase->isChecked());
+            QTRY_VERIFY(qAbs(provider->size() - 37.0) < 0.01);
+        }
+
         auto *workspace = window->findChild<QAction *>(QStringLiteral("KritaEXDrawingWorkspace"));
         QVERIFY(workspace);
         workspace->trigger();

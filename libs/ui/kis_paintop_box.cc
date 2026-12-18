@@ -20,6 +20,7 @@
 #include <QApplication>
 #include <QMenu>
 #include <QTime>
+#include <QScopedValueRollback>
 
 #include <kis_debug.h>
 #include <kis_types.h>
@@ -663,14 +664,17 @@ void KisPaintopBox::setCurrentPaintop(KisPaintOpPresetSP preset)
 {
     Q_ASSERT(preset);
     const bool dedicatedEraser = preset == m_dedicatedEraserPreset;
+    const KisPaintOpPresetSP current = m_resourceProvider->currentPreset();
+    // A duplicate preset notification (including a tablet/tool refresh) must
+    // not consume the saved brush that E needs for the return trip.
+    if (preset == current &&
+        (dedicatedEraser || preset == m_tabletToolMap.value(m_currTabletToolID).preset)) {
+        return;
+    }
     const bool leavingDedicatedEraser = !dedicatedEraser && m_brushBeforeDedicatedEraser;
     if (leavingDedicatedEraser) {
         saveDedicatedEraserSize();
         m_brushBeforeDedicatedEraser.clear();
-    }
-    if (preset == m_resourceProvider->currentPreset() &&
-        (dedicatedEraser || preset == m_tabletToolMap.value(m_currTabletToolID).preset)) {
-        return;
     }
     const KoID& paintop = preset->paintOp();
     m_presetConnections.clear();
@@ -942,7 +946,14 @@ void KisPaintopBox::slotInputDeviceChanged(const KoInputDevice& inputDevice)
     m_eraserSelectPresetAction->setChecked(inputDevice.pointer() == KoInputDevice::Pointer::Eraser);
     m_brushSelectPresetAction->setChecked(inputDevice.pointer() == KoInputDevice::Pointer::Pen);
 
-    m_currTabletToolID = TabletToolID(inputDevice);
+    const TabletToolID nextTool(inputDevice);
+    if (m_brushBeforeDedicatedEraser && m_currTabletToolID.pointer == nextTool.pointer &&
+        nextTool.pointer != KoInputDevice::Pointer::Eraser) {
+        // Repeated pen/mouse notifications do not select a new preset. A real
+        // physical eraser-tip change is still handled by the tablet preset map.
+        return;
+    }
+    m_currTabletToolID = nextTool;
 
     if (toolData == m_tabletToolMap.end()) {
         KisConfig cfg(true);
@@ -1168,16 +1179,9 @@ void KisPaintopBox::saveDedicatedEraserSize()
 
 void KisPaintopBox::slotToggleDedicatedEraser()
 {
+    if (m_togglingDedicatedEraser) return;
+    QScopedValueRollback<bool> switching(m_togglingDedicatedEraser, true);
     const KisPaintOpPresetSP current = m_resourceProvider->currentPreset();
-    if (m_brushBeforeDedicatedEraser) {
-        const KisPaintOpPresetSP brush = m_brushBeforeDedicatedEraser;
-        const qreal brushSize = m_brushSizeBeforeDedicatedEraser;
-        setCurrentPaintop(brush);
-        if (!qFuzzyCompare(m_resourceProvider->size(), brushSize)) {
-            m_resourceProvider->setSize(brushSize);
-        }
-        return;
-    }
 
     if (!current || !m_viewManager->image() ||
         m_currTabletToolID.pointer == KoInputDevice::Pointer::Eraser) {
@@ -1189,6 +1193,43 @@ void KisPaintopBox::slotToggleDedicatedEraser()
         return;
     }
 
+    const auto isPaintingPreset = [this](const KisPaintOpPresetSP &preset) {
+        return preset && preset->valid() && preset != m_dedicatedEraserPreset &&
+               preset->settings()->paintOpCompositeOp() != COMPOSITE_ERASE;
+    };
+
+    const bool dedicated = m_brushBeforeDedicatedEraser || current == m_dedicatedEraserPreset;
+    if (dedicated || m_resourceProvider->currentCompositeOp() == COMPOSITE_ERASE) {
+        // Restore even if a canvas/tool refresh lost the temporary reference,
+        // or E was pressed while an eraser preset was selected manually.
+        KisPaintOpPresetSP brush = m_brushBeforeDedicatedEraser;
+        const bool restoreSize = isPaintingPreset(brush);
+        const qreal brushSize = m_brushSizeBeforeDedicatedEraser;
+        if (!isPaintingPreset(brush)) brush = m_tabletToolMap.value(m_currTabletToolID).preset;
+        if (!isPaintingPreset(brush)) brush = m_resourceProvider->previousPreset();
+        if (!isPaintingPreset(brush)) {
+            findDefaultPresets();
+            brush = KisResourceServerProvider::instance()->paintOpPresetServer()->resource("", "", m_defaultPresetName);
+        }
+        if (isPaintingPreset(brush)) {
+            setCurrentPaintop(brush);
+            m_brushBeforeDedicatedEraser.clear();
+            if (restoreSize && !qFuzzyCompare(m_resourceProvider->size(), brushSize)) {
+                m_resourceProvider->setSize(brushSize);
+            }
+            if (m_resourceProvider->eraserMode()) m_resourceProvider->setEraserMode(false);
+        }
+        updateCompositeOp(m_resourceProvider->currentCompositeOp());
+        return;
+    }
+
+    // A pre-existing blend-mode eraser is toggled off before a dedicated swap.
+    if (m_resourceProvider->eraserMode()) {
+        slotToggleEraseMode(false);
+        updateCompositeOp(m_resourceProvider->currentCompositeOp());
+        return;
+    }
+
     if (!m_dedicatedEraserPreset) {
         findDefaultPresets();
         auto *server = KisResourceServerProvider::instance()->paintOpPresetServer();
@@ -1197,15 +1238,20 @@ void KisPaintopBox::slotToggleDedicatedEraser()
             updateCompositeOp(m_resourceProvider->currentCompositeOp());
             return; // Missing eraser resources must never fall back to painting.
         }
-        // The live eraser settings are private to this shortcut, not to the resource
-        // picker, pen preset, or physical tablet eraser preset.
         m_dedicatedEraserPreset = source->clone().dynamicCast<KisPaintOpPreset>();
         m_dedicatedEraserPreset->setName(i18n("Dedicated Eraser"));
     }
 
-    m_brushBeforeDedicatedEraser = current;
-    m_brushSizeBeforeDedicatedEraser = m_resourceProvider->size();
+    // Switch first: tool activation can synchronously refresh the current
+    // preset. Only then save the painting preset and install the eraser.
     m_viewManager->toolManager()->switchToolRequested("KritaShape/KisToolBrush");
+    const KisPaintOpPresetSP brush = m_resourceProvider->currentPreset();
+    if (!isPaintingPreset(brush)) {
+        updateCompositeOp(m_resourceProvider->currentCompositeOp());
+        return;
+    }
+    m_brushBeforeDedicatedEraser = brush;
+    m_brushSizeBeforeDedicatedEraser = m_resourceProvider->size();
     setCurrentPaintop(m_dedicatedEraserPreset);
 
     const qreal size = KisConfig(true).readEntry<qreal>(QStringLiteral("KritaEXDedicatedEraserSize"),
@@ -1213,6 +1259,7 @@ void KisPaintopBox::slotToggleDedicatedEraser()
     if (size > 0.0 && !qFuzzyCompare(m_resourceProvider->size(), size)) {
         m_resourceProvider->setSize(size);
     }
+    updateCompositeOp(m_resourceProvider->currentCompositeOp());
 }
 
 void KisPaintopBox::slotToggleEraseMode(bool checked)

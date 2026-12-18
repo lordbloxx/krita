@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: krita-ex-concept-05-windows
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   portable:
     if: github.ref == 'refs/heads/krita-ex-concept-05'
