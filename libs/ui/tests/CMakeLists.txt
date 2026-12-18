@@ -130,7 +130,7 @@ kis_add_test(
     )
 
 kis_add_test(
-    kis_theme_accept_test.cpp "${CMAKE_BINARY_DIR}/krita/krita.qrc"
+    kis_theme_accept_test.cpp
     TEST_NAME KisThemeAcceptTest
     LINK_LIBRARIES kritaui kritatestsdk
     )

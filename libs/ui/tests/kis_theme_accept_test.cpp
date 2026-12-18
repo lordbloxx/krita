@@ -16,6 +16,7 @@
 #include <ksharedconfig.h>
 
 #include "KisApplication.h"
+#include "KisApplicationArguments.h"
 #include "KisMainWindow.h"
 #include "KisDocument.h"
 #include "KisView.h"
@@ -24,7 +25,6 @@
 #include <KoColor.h>
 #include <KoColorSpaceRegistry.h>
 #include "KisPart.h"
-#include <testui.h>
 
 class KisThemeAcceptTest : public QObject
 {
@@ -36,11 +36,16 @@ private Q_SLOTS:
 #ifdef Q_OS_HAIKU
         QSKIP("The Themes menu is not supported on Haiku.");
 #else
-        KisConfig(false).disableOpenGL(); // CI must not depend on driver capabilities.
-
-        QPointer<KisMainWindow> window(KisPart::instance()->createMainWindow());
+        // Go through production startup, including asynchronous plugin work,
+        // resource discovery and the blank workspace, before touching the UI.
+        auto *app = qobject_cast<KisApplication *>(qApp);
+        QVERIFY(app);
+        qInfo("Starting the installed Krita application");
+        QVERIFY(app->start(KisApplicationArguments(*app)));
+        QPointer<KisMainWindow> window(KisPart::instance()->currentMainwindow());
         QVERIFY(window);
-        window->show();
+        QTRY_VERIFY(window->isVisible());
+        qInfo("Validating welcome screen and creating a document");
         const auto welcome = window->findChild<KisWelcomePageWidget *>();
         QVERIFY(welcome);
         QTRY_VERIFY(welcome->isVisible());
@@ -54,6 +59,7 @@ private Q_SLOTS:
         QTRY_VERIFY(!welcome->isVisible());
         QTRY_COMPARE(window->activeView(), view);
 
+        qInfo("Opening the Themes menu with the canvas active");
         auto *themeAction = window->actionCollection()->action(QStringLiteral("theme_menu"));
         QVERIFY(themeAction && themeAction->menu());
         const auto actions = themeAction->menu()->actions();
@@ -108,31 +114,28 @@ private Q_SLOTS:
 
         actions.at(1)->trigger();
         QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
-        window->hide();
-        delete window.data();
+        document->setModified(false);
+        QVERIFY(window->close());
+        QTRY_VERIFY(window.isNull() || !window->isVisible());
 #endif
     }
 };
 
-// KISTEST_MAIN constructs a plain QApplication. KisInputManager requires the
-// real KisApplication (its platform modifier mapper), even before a view opens.
+// Let QTest and the native application parse their own separate argument lists.
 int main(int argc, char *argv[])
 {
     qputenv("LANGUAGE", "en");
-    qputenv("QT_LOGGING_RULES", "");
+    qputenv("NOSPLASH", "1");
     QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
     QStandardPaths::setTestModeEnabled(true);
-    KisSynchronizedConnectionBase::setAutoModeForUnittestsEnabled(true);
-    qputenv("EXTRA_RESOURCE_DIRS", QByteArray(KRITA_RESOURCE_DIRS_FOR_TESTS));
-    qputenv("KRITA_PLUGIN_PATH", QByteArray(KRITA_PLUGINS_DIR_FOR_TESTS));
+    int appArgc = 1;
+    char *appArgv[] = {argv[0], nullptr};
 
     Q_INIT_RESOURCE(krita);
-    KisApplication app(QStringLiteral("org.krita.KritaEX.ThemeAcceptTest"), argc, argv);
-    app.setAttribute(Qt::AA_Use96Dpi, true);
-    QTEST_DISABLE_KEYPAD_NAVIGATION
-    registerResources();
+    KisApplication app(QStringLiteral("org.krita.KritaEX.ThemeAcceptTest"), appArgc, appArgv);
+    app.setApplicationName(QStringLiteral("krita"));
+    KisConfig(false).disableOpenGL(); // CI must not depend on the video driver.
     KisThemeAcceptTest test;
-    QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&test, argc, argv);
 }
 #include "kis_theme_accept_test.moc"
