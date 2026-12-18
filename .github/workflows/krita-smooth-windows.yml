@@ -133,15 +133,29 @@ jobs:
           if (-not (Test-Path (Join-Path $runtime $qtTestDll)) -and -not (Test-Path (Join-Path 'D:\ks\krita\_build\bin' $qtTestDll))) {
             throw "Missing $qtTestDll for the native Qt test."
           }
-          try {
-            $process = Start-Process -FilePath $test -WorkingDirectory $runtime -ArgumentList '-v1' -RedirectStandardOutput D:\ks\theme-native-result.log -RedirectStandardError D:\ks\theme-native-error.log -PassThru
+          function Invoke-NativeThemeTest([string] $phase) {
+            $resultLog = "D:\ks\theme-native-$phase-result.log"
+            $errorLog = "D:\ks\theme-native-$phase-error.log"
+            $process = Start-Process -FilePath $test -WorkingDirectory $runtime -ArgumentList '-v1' -RedirectStandardOutput $resultLog -RedirectStandardError $errorLog -PassThru
             if (-not $process.WaitForExit(180000)) {
               $process.Refresh()
               Write-Host "Stalled on native window: $($process.MainWindowTitle)"
               Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-              throw 'The native theme verification exceeded three minutes.'
+              throw "Native theme $phase verification exceeded three minutes."
             }
-            if ($process.ExitCode -ne 0) { throw "Native theme verification failed ($($process.ExitCode))." }
+            if ($process.ExitCode -ne 0) {
+              Copy-Item $errorLog 'D:\ks\theme-native-error.log'
+              throw "Native theme $phase verification failed ($($process.ExitCode))."
+            }
+          }
+          try {
+            $env:KRITAEX_THEME_PRESERVE_FOR_RESTART = '1'
+            Invoke-NativeThemeTest 'apply'
+            Remove-Item Env:KRITAEX_THEME_PRESERVE_FOR_RESTART
+            # Wait for the first process to exit and release its resource cache.
+            $env:KRITAEX_THEME_VERIFY_RESTART = '1'
+            Invoke-NativeThemeTest 'restart'
+            Remove-Item Env:KRITAEX_THEME_VERIFY_RESTART
           } finally {
             foreach ($log in @(Get-ChildItem D:\ks\theme-native-*.log -ErrorAction SilentlyContinue)) {
               Write-Host "=== $($log.Name) ==="

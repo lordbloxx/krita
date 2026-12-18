@@ -7,8 +7,6 @@
 #include <QDialogButtonBox>
 #include <QMenu>
 #include <QPointer>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -174,24 +172,16 @@ private Q_SLOTS:
         QCOMPARE(qApp->palette().color(QPalette::Highlight), requested);
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
 
+        if (!qEnvironmentVariableIsSet("KRITAEX_THEME_PRESERVE_FOR_RESTART")) {
+            actions.at(1)->trigger();
+            QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+        }
         group.sync();
         document->setModified(false);
         QVERIFY(window->close());
         QTRY_VERIFY(window.isNull() || !window->isVisible());
 
-        // Same native runtime and test profile, but a fresh process which
-        // must read the persisted scheme rather than reuse a Qt palette.
-        startupCheckpoint("Launching a fresh application process");
-        QProcess restart;
-        auto restartEnvironment = QProcessEnvironment::systemEnvironment();
-        restartEnvironment.insert(QStringLiteral("KRITAEX_THEME_VERIFY_RESTART"), QStringLiteral("1"));
-        restart.setProcessEnvironment(restartEnvironment);
-        restart.setProcessChannelMode(QProcess::MergedChannels);
-        restart.start(QCoreApplication::applicationFilePath(), {QStringLiteral("-v1")});
-        QVERIFY2(restart.waitForStarted(), qPrintable(restart.errorString()));
-        QVERIFY2(restart.waitForFinished(100000), qPrintable(restart.errorString()));
-        const QByteArray result = restart.readAll();
-        QVERIFY2(restart.exitStatus() == QProcess::NormalExit && restart.exitCode() == 0, result.constData());
+
 #endif
     }
 };
