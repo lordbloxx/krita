@@ -112,6 +112,94 @@ try {
     $env:PATH = $originalPath
     $env:QT_QPA_PLATFORM = $originalQpa
 }
+# A version query exits before creating the main window. Exercise first launch
+# through the installed launcher with a separate profile and no test arguments.
+$firstRunLog = Join-Path $OutputDirectory 'installed-version-first-launch.log'
+$application = Join-Path $installDir 'bin\krita.exe'
+$firstRunProfile = Join-Path $OutputDirectory 'first-launch-profile'
+$savedEnv = @{}
+foreach ($name in @('PATH', 'APPDATA', 'LOCALAPPDATA', 'QT_QPA_PLATFORM', 'NOSPLASH')) {
+    $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$started = $null
+function Get-SmokeGuiProcess {
+    Get-Process -Name 'krita' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -ieq $application }
+}
+try {
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+    $env:APPDATA = Join-Path $firstRunProfile 'Roaming'
+    $env:LOCALAPPDATA = Join-Path $firstRunProfile 'Local'
+    $null = New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA
+    Remove-Item Env:QT_QPA_PLATFORM, Env:NOSPLASH -ErrorAction SilentlyContinue
+    $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $gui = $null
+    do {
+        $candidates = @(Get-SmokeGuiProcess)
+        $gui = $candidates | Where-Object {
+            $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -match 'Krita\s*EX' -and $_.Responding
+        } | Select-Object -First 1
+        if (!$gui) { Start-Sleep -Milliseconds 300 }
+    } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 75)
+    if (!$gui) {
+        $candidates | Format-List Id,MainWindowHandle,MainWindowTitle,Responding | Out-File $firstRunLog
+        throw 'First launch did not show a responsive KritaEX window'
+    }
+    "Window: $($gui.MainWindowTitle); startup: $($timer.ElapsedMilliseconds) ms" |
+        Set-Content -LiteralPath $firstRunLog -Encoding utf8
+    # Print only KritaEX's own window, including the native frame. Avoid desktop
+    # captures and do not mistake a runner with unavailable window pixels for proof.
+    try {
+        Add-Type -AssemblyName System.Drawing.Common
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class KritaExSmokeWindow {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+}
+'@
+        $rect = [KritaExSmokeWindow+Rect]::new()
+        if (![KritaExSmokeWindow]::GetWindowRect($gui.MainWindowHandle, [ref]$rect)) { throw 'Window size unavailable' }
+        $width = $rect.Right - $rect.Left
+        $height = $rect.Bottom - $rect.Top
+        if ($width -lt 320 -or $height -lt 240 -or $width -gt 4096 -or $height -gt 4096) {
+            throw "Unexpected window size: $width x $height"
+        }
+        $bitmap = [Drawing.Bitmap]::new($width, $height)
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $dc = $graphics.GetHdc()
+                try { $ok = [KritaExSmokeWindow]::PrintWindow($gui.MainWindowHandle, $dc, 2) }
+                finally { $graphics.ReleaseHdc($dc) }
+            } finally { $graphics.Dispose() }
+            if (!$ok) { throw 'PrintWindow did not return pixels' }
+            $samples = for ($i = 1; $i -lt 8; ++$i) {
+                for ($j = 1; $j -lt 8; ++$j) {
+                    $bitmap.GetPixel([int]($i * $width / 8), [int]($j * $height / 8)).ToArgb()
+                }
+            }
+            if (@($samples | Select-Object -Unique).Count -lt 3) { throw 'Window capture was blank' }
+            $bitmap.Save((Join-Path $OutputDirectory 'installed-first-launch.png'), [Drawing.Imaging.ImageFormat]::Png)
+        } finally { $bitmap.Dispose() }
+    } catch {
+        Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
+        Write-Warning "First-launch window capture unavailable: $_"
+    }
+    if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(12000) -or $gui.ExitCode -ne 0) {
+        throw 'First-launch window did not close cleanly'
+    }
+} finally {
+    foreach ($process in @(Get-SmokeGuiProcess)) { if (!$process.HasExited) { $process.Kill($true) } }
+    if ($started -and !$started.HasExited) { $started.Kill($true) }
+    foreach ($name in $savedEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')
+    }
+}
+
 $marker = Join-Path $installDir 'keep-user-file.txt'
 'do not delete' | Set-Content -LiteralPath $marker
 $uninstaller = @(Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File)

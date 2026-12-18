@@ -320,3 +320,4 @@ jobs:
             D:/ks/installer/setup.log
             D:/ks/installer/uninstall.log
             D:/ks/installer/installed-version*.log
+            D:/ks/installer/installed-first-launch.png
