@@ -24,6 +24,7 @@
 #include <QInputDialog>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QSignalBlocker>
 #include <QLayout>
 #include <QToolBar>
 #include <QToolButton>
@@ -2952,6 +2953,25 @@ bool KisMainWindow::applyExDrawingWorkspace()
         colors->raise();
     }
     placeDock(presets, Qt::BottomDockWidgetArea);
+#ifdef Q_OS_WIN
+    if (d->exDocumentChromeAction) {
+        // EX has its own document actions and brush controls. Avoid stacking the
+        // stock toolbar on top, but keep it available through Settings > Toolbars
+        // and as part of the saved layout when leaving this workspace.
+        if (auto *legacy = findChild<QToolBar *>(QStringLiteral("mainToolBar"))) {
+            legacy->hide();
+            if (QAction *toggle = actionCollection()->action(legacy->objectName())) {
+                const QSignalBlocker blocker(toggle);
+                toggle->setChecked(false);
+            }
+        }
+        // Give the color wheel an initial share of the sidebar instead of the
+        // minimum height left by the previous workspace. Both docks remain resizable.
+        const int sidebarHeight = qMax(300, height() - presets->sizeHint().height() - 88);
+        const int colorHeight = qBound(138, sidebarHeight * 45 / 100, 265);
+        resizeDocks({colors, layers}, {colorHeight, sidebarHeight - colorHeight}, Qt::Vertical);
+    }
+#endif
     return true;
 }
 

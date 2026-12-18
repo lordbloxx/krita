@@ -10,6 +10,7 @@
 #include <QIcon>
 #include <QListView>
 #include <QToolButton>
+#include <QToolBar>
 #include <QPixmap>
 #include <QMenu>
 #include <QPointer>
@@ -147,6 +148,11 @@ private Q_SLOTS:
         QVERIFY(carousel);
         QTRY_VERIFY(carousel->isVisible());
         QCOMPARE(window->dockWidgetArea(carousel), Qt::BottomDockWidgetArea);
+        auto *legacyToolbar = window->findChild<QToolBar *>(QStringLiteral("mainToolBar"));
+        QVERIFY(legacyToolbar);
+        QTRY_VERIFY(legacyToolbar->isHidden());
+        auto *exToolbar = window->findChild<QToolBar *>(QStringLiteral("KritaEXChrome"));
+        QVERIFY(exToolbar && exToolbar->isVisible());
         auto *toggle = carousel->findChild<QToolButton *>(QStringLiteral("KritaExBrushCarouselToggle"));
         auto *cards = carousel->findChild<QListView *>(QStringLiteral("KritaExBrushCards"));
         QVERIFY(toggle && cards && cards->model());
