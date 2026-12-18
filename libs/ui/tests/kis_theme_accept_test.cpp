@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QIcon>
+#include <QListView>
+#include <QToolButton>
 #include <QPixmap>
 #include <QMenu>
 #include <QPointer>
@@ -98,6 +100,12 @@ private Q_SLOTS:
         QPointer<KisMainWindow> window(KisPart::instance()->currentMainwindow());
         QVERIFY(window);
         QTRY_VERIFY(window->isVisible());
+        const QIcon brand(QStringLiteral(":/krita-ex-logo.png"));
+        for (const QSize size : {QSize(24, 24), QSize(128, 128)}) {
+            const QPixmap pixmap = brand.pixmap(size);
+            QVERIFY2(!pixmap.isNull(), "The official KritaEX logo must render real pixels");
+            QCOMPARE(qApp->windowIcon().pixmap(size).toImage(), pixmap.toImage());
+        }
         if (qEnvironmentVariableIsSet("KRITAEX_THEME_VERIFY_RESTART")) {
             startupCheckpoint("Fresh process: verifying the color applied before restart");
             KConfigGroup restartGroup(KSharedConfig::openConfig(), "theme");
@@ -139,6 +147,23 @@ private Q_SLOTS:
         QVERIFY(carousel);
         QTRY_VERIFY(carousel->isVisible());
         QCOMPARE(window->dockWidgetArea(carousel), Qt::BottomDockWidgetArea);
+        auto *toggle = carousel->findChild<QToolButton *>(QStringLiteral("KritaExBrushCarouselToggle"));
+        auto *cards = carousel->findChild<QListView *>(QStringLiteral("KritaExBrushCards"));
+        QVERIFY(toggle && cards && cards->model());
+        if (!cards->isVisible()) QTest::mouseClick(toggle, Qt::LeftButton);
+        QTRY_VERIFY(cards->isVisible() && cards->model()->rowCount() > 0);
+        const QPersistentModelIndex selected(cards->model()->index(0, 0));
+        QVERIFY(selected.isValid());
+        cards->scrollTo(selected);
+        QTRY_VERIFY(cards->visualRect(selected).isValid());
+        QTest::mouseClick(cards->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          cards->visualRect(selected).center());
+        QTRY_COMPARE(cards->currentIndex(), QModelIndex(selected));
+        QTest::mouseClick(toggle, Qt::LeftButton);
+        QTRY_VERIFY(!cards->isVisible() && toggle->isVisible());
+        QTest::mouseClick(toggle, Qt::LeftButton);
+        QTRY_VERIFY(cards->isVisible());
+        QCOMPARE(cards->currentIndex(), QModelIndex(selected));
 #endif
 
         startupCheckpoint("Opening the Themes menu with the canvas active");
