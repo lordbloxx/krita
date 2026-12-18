@@ -58,7 +58,11 @@ $compiler = Join-Path $compilerDir 'ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup command-line compiler missing after installation' }
 Write-Host "Inno Setup compiler: $((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion)"
 $output = Join-Path $OutputDirectory 'KritaEX-v0.5-Setup.exe'
-& $compiler "--define=StageRoot=$stage" "--define=SetupIco=$OfficialIco" "--define=OutputRoot=$OutputDirectory" "--define=SourceUrl=$sourceUrl" "--define=LicenseTxt=$licenseText" $script
+if (!(Test-Path -LiteralPath (Join-Path $compilerDir 'ISPP.dll') -PathType Leaf)) {
+    throw 'Inno Setup Preprocessor missing from the pinned compiler installation'
+}
+# ISCC 6.7.4 accepts /Dname=value for preprocessor definitions.
+& $compiler "/DStageRoot=$stage" "/DSetupIco=$OfficialIco" "/DOutputRoot=$OutputDirectory" "/DSourceUrl=$sourceUrl" "/DLicenseTxt=$licenseText" $script
 if (!(Test-Path -LiteralPath $output -PathType Leaf)) { throw 'Inno Setup output missing' }
 
 $installDir = Join-Path $OutputDirectory 'Installer Smoke App'
