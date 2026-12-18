@@ -9,6 +9,10 @@
 
 #include "KisMainWindow.h"
 
+#ifdef Q_OS_WIN
+#include "KisExDiscordPresenceWin.h"
+#endif
+
 #include <KoConfig.h>
 
 // qt includes
@@ -582,6 +586,20 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     actionCollection()->addAssociatedWidget(d->canvasWindow);
 
     createActions();
+#ifdef Q_OS_WIN
+    const auto syncDiscordMode = [this] {
+        const QString mode = d->widgetStack->currentIndex() == 0
+            ? QStringLiteral("On the home screen")
+            : d->exAnimationWorkspace->isChecked()
+                ? QStringLiteral("Creating a 2D animation")
+                : QStringLiteral("Drawing an illustration");
+        setProperty("kritaExDiscordMode", mode);
+    };
+    connect(d->widgetStack, &QStackedWidget::currentChanged, this, syncDiscordMode);
+    connect(d->exAnimationWorkspace, &QAction::toggled, this, syncDiscordMode);
+    syncDiscordMode();
+    KisExDiscordPresence::instance();
+#endif
 
     // the welcome screen needs to grab actions...so make sure this line goes after the createAction() so they exist
     d->welcomePage->setMainWindow(this);
@@ -3054,6 +3072,9 @@ void KisMainWindow::updateWindowMenu()
         }
     }
 
+#ifdef Q_OS_WIN
+    menu->addAction(KisExDiscordPresence::instance()->action());
+#endif
     menu->addAction(d->workspaceMenu);
     QMenu *workspaceMenu = d->workspaceMenu->menu();
     workspaceMenu->clear();
@@ -3801,6 +3822,7 @@ void KisMainWindow::installKritaExChrome()
             if (action->isVisible()) applicationMenu->addAction(action);
         }
         applicationMenu->addSeparator();
+        applicationMenu->addAction(KisExDiscordPresence::instance()->action());
         auto *classic = applicationMenu->addAction(i18nc("@option:check", "Show Traditional Menu Bar"));
         classic->setCheckable(true);
         classic->setChecked(menuBar()->maximumHeight() != 0);

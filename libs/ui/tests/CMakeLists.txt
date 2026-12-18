@@ -1,3 +1,8 @@
+kis_add_test(KisExDiscordProtocolTest.cpp
+    TEST_NAME KisExDiscordProtocolTest
+    LINK_LIBRARIES kritaui kritatestsdk
+)
+
 if (NOT ANDROID)
     kis_add_test(KisVideoExportOptionsTest.cpp
         ../animation/VideoExportOptionsDialog.cpp

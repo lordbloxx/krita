@@ -26,7 +26,7 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QPointer>
-#include <KActionCollection>
+#include <kactioncollection.h>
 #include "KisMainWindow.h"
 #include <kis_image_animation_interface.h>
 
