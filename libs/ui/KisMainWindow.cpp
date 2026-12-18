@@ -151,6 +151,7 @@
 #include "KisWindowLayoutManager.h"
 #include <KisUndoActionsUpdateManager.h>
 #include "KisWelcomePageWidget.h"
+#include "kis_painting_tweaks.h"
 #include "KisRecentDocumentsModelWrapper.h"
 #include <KritaVersionWrapper.h>
 #include "KisCanvasWindow.h"
@@ -3530,18 +3531,30 @@ void KisMainWindow::installKritaExChrome()
     chrome->setAllowedAreas(Qt::TopToolBarArea);
     chrome->toggleViewAction()->setVisible(false);
     chrome->setIconSize(QSize(21, 21));
-    chrome->setStyleSheet(QStringLiteral(R"(
-        QToolBar#KritaEXChrome { background: palette(window); border: 0;
-            border-bottom: 1px solid palette(mid); padding: 3px 8px; spacing: 4px; }
-        QToolBar#KritaEXChrome QToolButton { border: 1px solid transparent;
-            padding: 4px; border-radius: 6px; }
-        QToolBar#KritaEXChrome QToolButton:hover { background: palette(button);
-            border-color: palette(mid); }
-        QToolBar#KritaEXChrome QToolButton:pressed,
-        QToolBar#KritaEXChrome QToolButton:checked { background: palette(highlight);
-            color: palette(highlighted-text); }
-        QToolBar#KritaEXChrome QToolButton:focus { border-color: palette(highlight); }
-    )"));
+    const auto updateChromeColors = [chrome] {
+        const auto accent = qApp->palette().color(QPalette::Highlight);
+        const QColor base(QStringLiteral("#181011"));
+        const auto tint = [&](qreal bias) { return KisPaintingTweaks::blendColors(base, accent, bias).name(); };
+        // Use the same active accent as the welcome page, not the OS toolbar color.
+        chrome->setStyleSheet(QStringLiteral(R"(
+            QToolBar#KritaEXChrome {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:0.50 #181011,stop:1 %2);
+                border: 0; border-bottom: 1px solid %3; padding: 4px 10px; spacing: 4px;
+            }
+            QLabel#KritaEXWordmark { color: #fff6f5; background: transparent; }
+            QToolBar#KritaEXChrome QToolButton {
+                color: #fff6f5; border: 1px solid transparent; padding: 4px; border-radius: 7px;
+            }
+            QToolBar#KritaEXChrome QToolButton:disabled { color: #a09495; }
+            QToolBar#KritaEXChrome QToolButton:hover { background: %2; border-color: %3; }
+            QToolBar#KritaEXChrome QToolButton:pressed,
+            QToolBar#KritaEXChrome QToolButton:checked { background: %3; }
+            QToolBar#KritaEXChrome QToolButton:focus { border-color: %4; }
+        )").arg(tint(0.78), tint(0.86), tint(0.52), accent.name()));
+    };
+    connect(this, &KisMainWindow::themeChanged, chrome, updateChromeColors);
+    connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, chrome, updateChromeColors);
+    updateChromeColors();
 
     auto *brand = new QWidget(chrome);
     auto *brandLayout = new QHBoxLayout(brand);
@@ -3549,8 +3562,10 @@ void KisMainWindow::installKritaExChrome()
     auto *logo = new QLabel(brand);
     logo->setPixmap(qApp->windowIcon().pixmap(QSize(24, 24)));
     auto *wordmark = new QLabel(QStringLiteral("KritaEX"), brand);
+    wordmark->setObjectName(QStringLiteral("KritaEXWordmark"));
     QFont titleFont = wordmark->font();
     titleFont.setBold(true);
+    if (titleFont.pointSizeF() > 0) titleFont.setPointSizeF(titleFont.pointSizeF() * 1.2);
     wordmark->setFont(titleFont);
     brandLayout->addWidget(logo);
     brandLayout->addWidget(wordmark);

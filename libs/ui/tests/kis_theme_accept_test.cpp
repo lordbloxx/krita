@@ -152,10 +152,14 @@ private Q_SLOTS:
         QVERIFY(toggle && cards && cards->model());
         if (!cards->isVisible()) QTest::mouseClick(toggle, Qt::LeftButton);
         QTRY_VERIFY(cards->isVisible() && cards->model()->rowCount() > 0);
-        const QPersistentModelIndex selected(cards->model()->index(0, 0));
+        // The carousel displays the Name column, not column zero.
+        QTRY_VERIFY(cards->model()->rowCount() > 1);
+        const int row = cards->currentIndex().row() == 0 ? 1 : 0;
+        const QPersistentModelIndex selected(cards->model()->index(row, cards->modelColumn()));
         QVERIFY(selected.isValid());
         cards->scrollTo(selected);
-        QTRY_VERIFY(cards->visualRect(selected).isValid());
+        QTRY_VERIFY(cards->visualRect(selected).isValid() &&
+                    cards->viewport()->rect().contains(cards->visualRect(selected).center()));
         QTest::mouseClick(cards->viewport(), Qt::LeftButton, Qt::NoModifier,
                           cards->visualRect(selected).center());
         QTRY_COMPARE(cards->currentIndex(), QModelIndex(selected));
