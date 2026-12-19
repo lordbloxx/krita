@@ -21,6 +21,9 @@
 #include <QDialog>
 #include <QDockWidget>
 #include <QIcon>
+#include <QPainter>
+#include <QPolygonF>
+#include <QtMath>
 #include <QInputDialog>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -3689,8 +3692,51 @@ void KisMainWindow::installKritaExChrome()
     gear->setFocusPolicy(Qt::TabFocus);
     gear->setAccessibleName(i18nc("@action:button", "Application menu"));
     gear->setToolTip(gear->accessibleName());
-    gear->setIcon(KisIconUtils::loadIcon("configure"));
-    if (gear->icon().isNull()) gear->setText(i18nc("@action:button", "Menu"));
+    // This is the app menu, not the native Configure action. Give it a
+    // stable gear silhouette instead of Windows' generic configure icon.
+    const auto styleGear = [gear] {
+        const QPalette palette = qApp->palette();
+        const QColor ink = palette.color(QPalette::ButtonText);
+        const QColor accent = palette.color(QPalette::Highlight);
+        const QColor panel = KisPaintingTweaks::blendColors(palette.color(QPalette::Window), accent, 0.80);
+        QIcon icon;
+        for (int size : {16, 20, 24, 32, 40, 48, 64}) {
+            QPixmap pixels(size, size);
+            pixels.fill(Qt::transparent);
+            {
+                QPainter painter(&pixels);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.scale(size / 24.0, size / 24.0);
+                painter.setPen(QPen(ink, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                painter.setBrush(Qt::NoBrush);
+                QPolygonF teeth;
+                for (int point = 0; point < 32; ++point) {
+                    constexpr qreal tau = 6.283185307179586;
+                    const qreal angle = (point - 1.5) * tau / 32.0;
+                    const qreal radius = (point % 4 == 1 || point % 4 == 2) ? 10.0 : 7.6;
+                    teeth << QPointF(12.0 + radius * qCos(angle), 12.0 + radius * qSin(angle));
+                }
+                painter.drawPolygon(teeth);
+                painter.drawEllipse(QPointF(12.0, 12.0), 3.2, 3.2);
+            }
+            icon.addPixmap(pixels);
+        }
+        gear->setIcon(icon);
+        gear->setStyleSheet(QStringLiteral(R"(
+            QToolButton#KritaEXApplicationMenu {
+                border: 1px solid %1; border-radius: 8px;
+                background-color: %2; padding: 5px;
+            }
+            QToolButton#KritaEXApplicationMenu:hover,
+            QToolButton#KritaEXApplicationMenu:pressed,
+            QToolButton#KritaEXApplicationMenu:focus { background-color: %3; }
+            QToolButton#KritaEXApplicationMenu::menu-indicator { image: none; width: 0; }
+        )").arg(accent.name(), panel.name(), KisPaintingTweaks::blendColors(panel, accent, 0.70).name()));
+    };
+    gear->setIconSize(QSize(20, 20));
+    connect(this, &KisMainWindow::themeChanged, gear, styleGear);
+    connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, gear, styleGear);
+    styleGear();
     gear->setPopupMode(QToolButton::InstantPopup);
     auto *applicationMenu = new QMenu(gear);
     gear->setMenu(applicationMenu);
