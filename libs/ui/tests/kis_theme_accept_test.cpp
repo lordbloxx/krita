@@ -41,6 +41,9 @@
 #include "kis_image.h"
 #include "kis_node.h"
 #include "kis_paint_device.h"
+#include "KisViewManager.h"
+#include "kis_canvas_resource_provider.h"
+#include "kis_paintop_preset.h"
 #include <KoColor.h>
 #include <KoColorSpaceRegistry.h>
 #include "KisPart.h"
@@ -201,6 +204,38 @@ private Q_SLOTS:
         QTest::mouseClick(brushTool, Qt::LeftButton);
         QTRY_VERIFY(brushTool->isChecked() && lineTool->isHidden());
         QVERIFY(!toolboxConfig.readEntry("KritaEXShowAllTools", true));
+        // Exercise E through the actual canvas shortcut twice, then visit
+        // the eraser again to verify its independent size was remembered.
+        auto *resources = window->viewManager()->canvasResourceProvider();
+        auto *shortcutCanvas = view->canvasBase()->canvasWidget();
+        QVERIFY(resources && shortcutCanvas);
+        const KisPaintOpPresetSP beforeEraser = resources->currentPreset();
+        QVERIFY(beforeEraser);
+        QVERIFY(resources->currentCompositeOp() != QStringLiteral("erase"));
+        const qreal previousBrushSize = resources->size();
+        resources->setSize(18.0);
+        window->activateWindow();
+        shortcutCanvas->setFocus(Qt::OtherFocusReason);
+        QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        QTRY_VERIFY(resources->currentPreset() != beforeEraser);
+        QTRY_COMPARE(resources->currentCompositeOp(), QStringLiteral("erase"));
+        const KisPaintOpPresetSP keyboardEraser = resources->currentPreset();
+        QVERIFY(keyboardEraser);
+        resources->setSize(43.0);
+        QTRY_COMPARE(resources->size(), qreal(43.0));
+
+        QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        QTRY_VERIFY(resources->currentPreset() == beforeEraser);
+        QTRY_COMPARE(resources->size(), qreal(18.0));
+        QVERIFY(resources->currentCompositeOp() != QStringLiteral("erase"));
+
+        QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        QTRY_VERIFY(resources->currentPreset() == keyboardEraser);
+        QTRY_COMPARE(resources->size(), qreal(43.0));
+        QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        QTRY_VERIFY(resources->currentPreset() == beforeEraser);
+        resources->setSize(previousBrushSize);
+
         auto *carousel = window->findChild<QDockWidget *>(QStringLiteral("KritaExBrushStrip"));
         QVERIFY(carousel);
         QTRY_VERIFY(carousel->isVisible());
