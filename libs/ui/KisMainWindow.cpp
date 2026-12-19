@@ -1030,6 +1030,20 @@ void traceThemeRefresh(const char *stage)
 void KisMainWindow::applyCanvasThemePalette(const QPalette &palette)
 {
     const QPointer<KisMainWindow> guard(this);
+    // The dock can retain explicit palettes after XMLGUI reconstructs the
+    // workspace. Keep the brush tabs and item delegate in the same palette
+    // as the canvas both while previewing and after applying a theme.
+    if (auto *brushStrip = dockWidget(QStringLiteral("KritaExBrushStrip"))) {
+        const auto widgets = guardedThemeWidgetTree(brushStrip);
+        for (const auto &widget : widgets) {
+            if (!guard) return;
+            if (auto *child = qobject_cast<QWidget *>(widget.data())) {
+                child->setPalette(palette);
+                child->update();
+            }
+        }
+    }
+    if (!guard) return;
     const QPointer<QMdiArea> mdi(d->mdiArea);
     if (!mdi) return;
     const auto windows = guardThemeObjects(mdi->subWindowList());
