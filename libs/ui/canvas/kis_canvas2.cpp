@@ -1332,7 +1332,7 @@ void KisCanvas2::refreshExtendedCanvasTile()
         !canvasWidget()->isVisible() || wrapAroundViewingMode()) {
         return;
     }
-    const KisImageSP img = image();
+    KisImageSP img = image();
     if (!img || img->wrapAroundModePermitted() || img->currentLevelOfDetail() != 0) return;
 
     if (!m_d->extendedPending.isEmpty()) {

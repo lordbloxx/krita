@@ -3684,6 +3684,7 @@ void KisMainWindow::installKritaExChrome()
     d->exDocumentChromeAction->setVisible(d->widgetStack->currentIndex() == 1);
 
     auto *gear = new QToolButton(chrome);
+    gear->setObjectName(QStringLiteral("KritaEXApplicationMenu"));
     gear->setAutoRaise(true);
     gear->setFocusPolicy(Qt::TabFocus);
     gear->setAccessibleName(i18nc("@action:button", "Application menu"));

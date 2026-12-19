@@ -37,6 +37,10 @@
 #include "KisView.h"
 #include "KisWelcomePageWidget.h"
 #include "kis_config.h"
+#include "kis_canvas2.h"
+#include "kis_image.h"
+#include "kis_node.h"
+#include "kis_paint_device.h"
 #include <KoColor.h>
 #include <KoColorSpaceRegistry.h>
 #include "KisPart.h"
@@ -244,6 +248,77 @@ private Q_SLOTS:
         startupCheckpoint("Default theme persisted; preparing picker");
         const QPalette original = qApp->palette();
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("02-drawing-default.png")));
+
+#ifdef Q_OS_WIN
+        // Enter from the real application menu and verify the rendered color,
+        // not just the toggle state or scheduler cache.
+        auto *extendedCanvas = view->canvasBase();
+        QVERIFY(extendedCanvas && extendedCanvas->canvasWidget());
+        auto *canvasWidget = extendedCanvas->canvasWidget();
+        KisImageSP stageImage = document->image();
+        KisNodeSP node = view->currentNode();
+        QVERIFY(stageImage && node);
+        KisPaintDeviceSP paint = node->paintDevice();
+        QVERIFY(paint);
+
+        const QRect stage = stageImage->bounds();
+        const QRect mark(-35, stage.center().y() - 8, 30, 17);
+        const QPoint at = extendedCanvas->coordinatesConverter()->imageToWidget(QPointF(mark.center())).toPoint();
+        QVERIFY2(canvasWidget->rect().contains(at), "Off-stage mark must fit in the visible viewport");
+
+        auto *gearButton = window->findChild<QToolButton *>(QStringLiteral("KritaEXApplicationMenu"));
+        QVERIFY(gearButton && gearButton->menu());
+        auto *gearMenu = gearButton->menu();
+        const auto popup = [&] {
+            gearMenu->popup(gearButton->mapToGlobal(QPoint(0, gearButton->height())));
+        };
+        const auto requestedAction = [&] {
+            return gearMenu->findChild<QAction *>(QStringLiteral("KritaEXExtendedCanvas"));
+        };
+        const auto pixel = [&] {
+            const QPixmap frame = canvasWidget->grab();
+            const QPoint physical = (QPointF(at) * frame.devicePixelRatio()).toPoint();
+            const QImage pixels = frame.toImage();
+            return pixels.valid(physical) ? pixels.pixelColor(physical) : QColor();
+        };
+        const auto magentaLike = [](const QColor &color) {
+            return color.isValid() && color.red() > 170 && color.green() < 85 && color.blue() > 170;
+        };
+        const auto cyanLike = [](const QColor &color) {
+            return color.isValid() && color.red() < 95 && color.green() > 170 && color.blue() > 170;
+        };
+
+        stageImage->waitForDone();
+        paint->fill(mark, KoColor(QColor(Qt::magenta), paint->colorSpace()));
+        node->setDirty(mark);
+        QVERIFY(!magentaLike(pixel()));
+        popup();
+        QTRY_VERIFY(gearMenu->isVisible());
+        auto *extended = requestedAction();
+        QVERIFY(extended && extended->isEnabled() && !extended->isChecked());
+        QTest::mouseClick(gearMenu, Qt::LeftButton, Qt::NoModifier, gearMenu->actionGeometry(extended).center());
+        QTRY_VERIFY(extendedCanvas->extendedCanvasVisible());
+        QTRY_VERIFY(magentaLike(pixel()));
+        QCOMPARE(stageImage->bounds(), stage);
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("04-extended-canvas.png")));
+
+        stageImage->waitForDone();
+        paint->fill(mark, KoColor(QColor(Qt::cyan), paint->colorSpace()));
+        node->setDirty(mark);
+        QTRY_VERIFY(cyanLike(pixel()));
+        popup();
+        QTRY_VERIFY(gearMenu->isVisible());
+        extended = requestedAction();
+        QVERIFY(extended && extended->isChecked());
+        QTest::mouseClick(gearMenu, Qt::LeftButton, Qt::NoModifier, gearMenu->actionGeometry(extended).center());
+        QTRY_VERIFY(!extendedCanvas->extendedCanvasVisible());
+        QTRY_VERIFY(!cyanLike(pixel()));
+        QCOMPARE(stageImage->bounds(), stage);
+
+        stageImage->waitForDone();
+        paint->clear(mark);
+        node->setDirty(mark);
+#endif
 
         QSignalSpy themeChanged(window.data(), &KisMainWindow::themeChanged);
         QVERIFY(themeChanged.isValid());
