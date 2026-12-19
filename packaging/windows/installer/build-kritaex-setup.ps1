@@ -135,7 +135,47 @@ try {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Text;
 public static class KritaExSmokeWindow {
+    public sealed class Window {
+        public IntPtr Handle { get; set; }
+        public string Title { get; set; }
+        public string ClassName { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public bool Resizable { get; set; }
+        public bool Enabled { get; set; }
+    }
+    private delegate bool WindowCallback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int length);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", SetLastError = true, ExactSpelling = true)] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    public static Window[] ForProcess(uint pid) {
+        var result = new List<Window>();
+        EnumWindows((handle, data) => {
+            uint owner;
+            GetWindowThreadProcessId(handle, out owner);
+            Rect rect;
+            if (owner != pid || !IsWindowVisible(handle) || !GetWindowRect(handle, out rect)) return true;
+            var title = new StringBuilder(512);
+            var className = new StringBuilder(128);
+            GetWindowText(handle, title, title.Capacity);
+            GetClassName(handle, className, className.Capacity);
+            result.Add(new Window {
+                Handle = handle, Title = title.ToString(), ClassName = className.ToString(),
+                Width = rect.Right - rect.Left, Height = rect.Bottom - rect.Top,
+                Enabled = IsWindowEnabled(handle), Resizable = (GetWindowLong(handle, -16) & 0x00040000) != 0
+            });
+            return true;
+        }, IntPtr.Zero);
+        return result.ToArray();
+    }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
@@ -145,33 +185,43 @@ public static class KritaExSmokeWindow {
     $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $gui = $null
+    $workspace = $null
+    $lastWindows = ''
     do {
         $candidates = @(Get-SmokeGuiProcess)
         foreach ($candidate in $candidates) {
-            $handle = $candidate.MainWindowHandle
-            if ($handle -eq [IntPtr]::Zero -or $candidate.MainWindowTitle -notmatch 'Krita\s*EX' -or !$candidate.Responding) { continue }
-            $bounds = [KritaExSmokeWindow+Rect]::new()
-            if (![KritaExSmokeWindow]::GetWindowRect($handle, [ref]$bounds)) { continue }
-            # The 288x288 intro also carries the app title on Windows. Wait
-            # for the actual workspace, not a window that is about to vanish.
-            if (($bounds.Right - $bounds.Left) -lt 480 -or ($bounds.Bottom - $bounds.Top) -lt 320) { continue }
-            $gui = $candidate
-            break
+            # Windows may report the splash as Process.MainWindowHandle. Check
+            # the actual visible windows owned by the installed application.
+            $windows = @([KritaExSmokeWindow]::ForProcess([uint32]$candidate.Id))
+            $description = ($windows | Format-Table Handle,Title,ClassName,Width,Height,Resizable,Enabled -AutoSize | Out-String).Trim()
+            if ($description -ne $lastWindows) {
+                "After $($timer.ElapsedMilliseconds) ms, PID $($candidate.Id):", $description |
+                    Add-Content -LiteralPath $firstRunLog -Encoding utf8
+                $lastWindows = $description
+            }
+            $workspace = $windows | Where-Object {
+                $_.Title -match 'Krita\s*EX' -and $_.Enabled -and $_.Resizable -and $_.Width -ge 320 -and $_.Height -ge 240
+            } | Sort-Object { $_.Width * $_.Height } -Descending | Select-Object -First 1
+            if ($workspace -and $candidate.Responding) {
+                $gui = $candidate
+                break
+            }
         }
         if (!$gui) { Start-Sleep -Milliseconds 300 }
     } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 75)
     if (!$gui) {
-        $candidates | Format-List Id,MainWindowHandle,MainWindowTitle,Responding | Out-File $firstRunLog
-        throw 'First launch did not show a responsive KritaEX window'
+        $candidates | Format-List Id,MainWindowHandle,MainWindowTitle,Responding | Out-File $firstRunLog -Append
+        throw 'First launch did not show a responsive KritaEX workspace'
     }
-    "Window: $($gui.MainWindowTitle); startup: $($timer.ElapsedMilliseconds) ms" |
-        Set-Content -LiteralPath $firstRunLog -Encoding utf8
+    $windowHandle = $workspace.Handle
+    "Window: $($workspace.Title); startup: $($timer.ElapsedMilliseconds) ms" |
+        Add-Content -LiteralPath $firstRunLog -Encoding utf8
     # Print only KritaEX's own window, including the native frame. Avoid desktop
     # captures and do not mistake a runner with unavailable window pixels for proof.
     try {
         Add-Type -AssemblyName System.Drawing.Common
         $rect = [KritaExSmokeWindow+Rect]::new()
-        if (![KritaExSmokeWindow]::GetWindowRect($gui.MainWindowHandle, [ref]$rect)) { throw 'Window size unavailable' }
+        if (![KritaExSmokeWindow]::GetWindowRect($windowHandle, [ref]$rect)) { throw 'Window size unavailable' }
         $width = $rect.Right - $rect.Left
         $height = $rect.Bottom - $rect.Top
         if ($width -lt 320 -or $height -lt 240 -or $width -gt 4096 -or $height -gt 4096) {
@@ -182,7 +232,7 @@ public static class KritaExSmokeWindow {
             $graphics = [Drawing.Graphics]::FromImage($bitmap)
             try {
                 $dc = $graphics.GetHdc()
-                try { $ok = [KritaExSmokeWindow]::PrintWindow($gui.MainWindowHandle, $dc, 2) }
+                try { $ok = [KritaExSmokeWindow]::PrintWindow($windowHandle, $dc, 2) }
                 finally { $graphics.ReleaseHdc($dc) }
             } finally { $graphics.Dispose() }
             if (!$ok) { throw 'PrintWindow did not return pixels' }
@@ -202,7 +252,7 @@ public static class KritaExSmokeWindow {
     # last system handle before ExitCode is read. Keep it open across GUI shutdown.
     $processHandle = $gui.Handle
     $gui.Refresh()
-    $closePosted = $gui.CloseMainWindow()
+    $closePosted = [KritaExSmokeWindow]::PostMessageW($windowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Add-Content -LiteralPath $firstRunLog -Value "Close request posted: $closePosted; PID: $($gui.Id)"
     if (!$gui.WaitForExit(30000)) {
         $gui.Refresh()
