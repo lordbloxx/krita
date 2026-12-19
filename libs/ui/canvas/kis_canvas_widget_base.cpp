@@ -6,7 +6,10 @@
 
 #include "kis_canvas_widget_base.h"
 
+#include <QApplication>
 #include <QImage>
+#include <QPalette>
+#include <ksharedconfig.h>
 #include <QPainter>
 #include <QTimer>
 
@@ -51,6 +54,7 @@ public:
 
     bool ignorenextMouseEventExceptRightMiddleClick; // HACK work around Qt bug not sending tablet right/dblclick https://bugreports.qt.io/browse/QTBUG-8598
     QColor borderColor;
+    bool useThemeBorder = false;
 };
 
 KisCanvasWidgetBase::KisCanvasWidgetBase(KisCanvas2 * canvas, KisCoordinatesConverter *coordinatesConverter)
@@ -204,10 +208,16 @@ void KisCanvasWidgetBase::notifyConfigChanged()
 {
     KisConfig cfg(true);
     m_d->borderColor = cfg.canvasBorderColor();
+    m_d->useThemeBorder = !KSharedConfig::openConfig()->group("").hasKey("canvasBorderColor");
 }
 
 QColor KisCanvasWidgetBase::borderColor() const
 {
+    // Only the surround changes; the document, its transparency pattern and
+    // an explicitly chosen canvas border color remain untouched.
+    if (m_d->useThemeBorder && qApp) {
+        return qApp->palette().color(QPalette::Window).darker(115);
+    }
     return m_d->borderColor;
 }
 
