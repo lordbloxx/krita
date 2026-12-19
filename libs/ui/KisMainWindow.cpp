@@ -1039,7 +1039,7 @@ void KisMainWindow::applyCanvasThemePalette(const QPalette &palette)
             if (!guard) return;
             if (auto *child = qobject_cast<QWidget *>(widget.data())) {
                 child->setPalette(palette);
-                child->update();
+                if (widget) child->update();
             }
         }
     }
@@ -2908,14 +2908,21 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
 
     if (!enabled) {
         if (!d->beforeExAnimationWorkspace.isEmpty()) {
-            if (!KXmlGuiWindow::restoreState(d->beforeExAnimationWorkspace)) {
+            const QByteArray animationState = saveState();
+            const QByteArray drawingState = d->beforeExAnimationWorkspace;
+            // Enabling KDE autosave also applies the saved on-disk layout
+            // immediately. Do it before restoring the newer drawing state.
+            const bool usesDrawingAutosave = d->widgetStack && d->widgetStack->currentIndex() == 1;
+            if (usesDrawingAutosave) {
+                setAutoSaveSettings(d->windowStateConfig, false);
+            }
+            if (!KXmlGuiWindow::restoreState(drawingState)) {
+                if (usesDrawingAutosave) resetAutoSaveSettings();
+                KXmlGuiWindow::restoreState(animationState);
                 d->exAnimationWorkspace->setChecked(true);
                 return;
             }
             d->beforeExAnimationWorkspace.clear();
-            if (d->widgetStack && d->widgetStack->currentIndex() == 1) {
-                setAutoSaveSettings(d->windowStateConfig, false);
-            }
         }
         d->exAnimationWorkspace->setChecked(false);
         return;
