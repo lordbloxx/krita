@@ -10,6 +10,7 @@
 
 
 #include <QImage>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 
 #include <KisDocument.h>
@@ -179,11 +180,17 @@ void KisKraSaverTest::testOffstagePaintRoundTripAndPngBounds()
     QCOMPARE(reopenedImage->projection()->pixel(QPoint(0, 3)).toQColor(), QColor(Qt::green));
     QCOMPARE(reopenedImage->projection()->pixel(QPoint(13, 9)).toQColor(), QColor(Qt::red));
 
+    QSignalSpy dirtyOffstage(reopenedImage.data(), &KisImage::sigOffstageProjectionDirty);
+    QVERIFY(dirtyOffstage.isValid());
+    overlay->setDirty(insideStage);
+    reopenedImage->waitForDone();
+    QVERIFY(dirtyOffstage.isEmpty());
     QVERIFY(!reopenedImage->requestOffstageProjection(stage));
     QVERIFY(!reopenedImage->requestOffstageProjection(QRect(-1025, 0, 1025, 24)));
     QVERIFY(reopenedImage->requestOffstageProjection(QRect(-5, 0, 10, 12)));
     QVERIFY(reopenedImage->requestOffstageProjection(QRect(44, 31, 9, 6)));
     reopenedImage->waitForDone();
+    QVERIFY(dirtyOffstage.isEmpty()); // Recomposition must not invalidate itself.
     QCOMPARE(reopenedImage->projection()->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::blue));
     QCOMPARE(reopenedImage->projection()->pixel(QPoint(48, 33)).toQColor(), QColor(Qt::blue));
     QCOMPARE(reopenedImage->bounds(), stage);
@@ -191,8 +198,12 @@ void KisKraSaverTest::testOffstagePaintRoundTripAndPngBounds()
     // Refresh a dirty patch after editing; the stage and the underlying layer stay intact.
     overlay->paintDevice()->fill(overlap, red);
     overlay->setDirty(overlap);
+    reopenedImage->waitForDone();
+    QCOMPARE(dirtyOffstage.count(), 1);
+    QCOMPARE(dirtyOffstage.takeFirst().at(0).toRect(), overlap);
     QVERIFY(reopenedImage->requestOffstageProjection(overlap));
     reopenedImage->waitForDone();
+    QVERIFY(dirtyOffstage.isEmpty());
     QCOMPARE(reopenedImage->projection()->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::red));
     QCOMPARE(reopenedDevice->pixel(QPoint(-2, 3)).toQColor(), QColor(Qt::green));
 

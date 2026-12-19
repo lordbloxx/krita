@@ -855,6 +855,15 @@ Q_SIGNALS:
     void sigImageUpdated(const QRect &);
 
     /**
+     * Invalidate a view's off-stage cache. A non-empty rectangle is in
+     * image pixels and can cross the stage boundary; an empty rectangle
+     * means all cached off-stage tiles. This reports edits, not completed
+     * composites. Receive it queued and coalesce before requesting updates.
+     * An explicit requestOffstageProjection() does not emit this signal.
+     */
+    void sigOffstageProjectionDirty(const QRect &dirtyImageRect);
+
+    /**
        Emitted whenever the image has been modified, so that it
        doesn't match with the version saved on disk.
      */

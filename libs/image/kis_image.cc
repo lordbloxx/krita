@@ -18,6 +18,7 @@
 #include <QDateTime>
 #include <QRect>
 #include <QRegion>
+#include <QMetaMethod>
 
 #include <klocalizedstring.h>
 
@@ -2362,6 +2363,12 @@ void KisImage::refreshGraphAsync(KisNodeSP root, const QVector<QRect> &rects, co
     }
 
     m_d->scheduler.fullRefreshAsync(root, requestedRects, cropRect, flags);
+
+    // A document-wide graph refresh (e.g. a changed layer stack) can alter
+    // cached off-stage pixels even when its normal crop is just the stage.
+    if (!flags.testFlag(KisProjectionUpdateFlag::DontInvalidateFrames)) {
+        Q_EMIT sigOffstageProjectionDirty(QRect());
+    }
 }
 
 void KisImage::addSpontaneousJob(KisSpontaneousJob *spontaneousJob)
@@ -2554,6 +2561,24 @@ void KisImage::requestProjectionUpdate(KisNode *node, const QVector<QRect> &rect
     }
 
     KisNodeGraphListener::requestProjectionUpdate(node, rects, flags);
+
+    // Normal incremental rendering is clipped to the stage. Notify an
+    // opt-in view separately so it can recompose only cached/visible tiles.
+    // Do not allocate regions or queue view work on the normal paint path
+    // when no Extended Canvas view is listening.
+    static const QMetaMethod offstageDirty = QMetaMethod::fromSignal(&KisImage::sigOffstageProjectionDirty);
+    if (!flags.testFlag(KisProjectionUpdateFlag::DontInvalidateFrames) &&
+        isSignalConnected(offstageDirty) && !m_d->wrapAroundModePermitted) {
+        const int lod = currentLevelOfDetail();
+        const QRect stage = bounds();
+        QRect dirty;
+        for (const QRect &rc : rects) {
+            if (!rc.isValid()) continue;
+            const QRect fullSize = lod ? KisLodTransform::upscaledRect(rc, lod) : rc;
+            if (!stage.contains(fullSize)) dirty |= fullSize;
+        }
+        if (!dirty.isEmpty()) Q_EMIT sigOffstageProjectionDirty(dirty);
+    }
 }
 
 void KisImage::invalidateFrames(const KisTimeSpan &range, const QRect &rect)
