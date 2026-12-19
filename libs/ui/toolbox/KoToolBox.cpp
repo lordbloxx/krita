@@ -24,6 +24,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QScreen>
+#include <QSet>
 
 #include <klocalizedstring.h>
 #include <WidgetsDebug.h>
@@ -70,6 +71,10 @@ public:
     KoToolBoxLayout *layout {0};
     QButtonGroup *buttonGroup {0};
     QHash<QToolButton*, QString> visibilityCodes;
+    QSet<QToolButton*> essentialButtons;
+    QList<QString> currentVisibilityCodes;
+    QToolButton *moreTools {nullptr};
+    bool showAllTools {false};
     bool floating {false};
     int iconSize {0};
     QMap<QAction*,int> contextIconSizes;
@@ -101,6 +106,31 @@ KoToolBox::KoToolBox()
     const int toolbuttonSize = buttonSize(screen);
     KConfigGroup cfg =  KSharedConfig::openConfig()->group("KoToolBox");
     d->iconSize = cfg.readEntry("iconSize", toolbuttonSize);
+    d->showAllTools = cfg.readEntry("KritaEXShowAllTools", false);
+
+    auto *overflow = new Section(this);
+    d->addSection(overflow, QStringLiteral("~KritaEXOverflow"));
+    d->moreTools = new QToolButton(this);
+    d->moreTools->setObjectName(QStringLiteral("KritaEXMoreTools"));
+    d->moreTools->setText(QStringLiteral("…"));
+    d->moreTools->setAutoRaise(true);
+    d->moreTools->setCheckable(true);
+    d->moreTools->setChecked(d->showAllTools);
+    d->moreTools->setFocusPolicy(Qt::StrongFocus);
+    overflow->addButton(d->moreTools, 0);
+
+    const auto describeOverflow = [this] {
+        const QString label = d->showAllTools ? i18n("Show essential tools") : i18n("Show all tools");
+        d->moreTools->setToolTip(label);
+        d->moreTools->setAccessibleName(label);
+    };
+    describeOverflow();
+    connect(d->moreTools, &QToolButton::toggled, this, [this, describeOverflow](bool expanded) {
+        d->showAllTools = expanded;
+        KSharedConfig::openConfig()->group("KoToolBox").writeEntry("KritaEXShowAllTools", expanded);
+        describeOverflow();
+        setButtonsVisible(d->currentVisibilityCodes);
+    });
 
     setCompact(cfg.readEntry<bool>("compact", false));
 }
@@ -184,6 +214,21 @@ void KoToolBox::addButton(KoToolAction *toolAction)
     d->buttonsByToolId.insert(toolAction->id(), button);
 
     d->visibilityCodes.insert(button, toolAction->visibilityCode());
+
+    // Keep action identities, shortcuts, and tool implementations unchanged.
+    static const QSet<QString> essentialIds {
+        QStringLiteral("KritaShape/KisToolBrush"),
+        QStringLiteral("KritaTransform/KisToolMove"),
+        QStringLiteral("KisToolSelectRectangular"),
+        QStringLiteral("KisToolSelectOutline"),
+        QStringLiteral("KritaFill/KisToolFill"),
+        QStringLiteral("KritaFill/KisToolGradient"),
+        QStringLiteral("KritaShape/KisToolRectangle"),
+        QStringLiteral("SvgTextTool")
+    };
+    if (essentialIds.contains(toolAction->id())) {
+        d->essentialButtons.insert(button);
+    }
 }
 
 void KoToolBox::setActiveTool(KoCanvasController *canvas)
@@ -199,7 +244,12 @@ void KoToolBox::setActiveTool(KoCanvasController *canvas)
         if (d->selectedButton) {
             d->selectedButton->setHighlightColor();
         }
-        d->selectedButton = button;
+        if (d->selectedButton != button) {
+            d->selectedButton = button;
+            if (!d->showAllTools) {
+                setButtonsVisible(d->currentVisibilityCodes);
+            }
+        }
     }
     else {
         warnWidgets << "KoToolBox::setActiveTool(" << id << "): no such button found";
@@ -208,23 +258,24 @@ void KoToolBox::setActiveTool(KoCanvasController *canvas)
 
 void KoToolBox::setButtonsVisible(const QList<QString> &codes)
 {
+    // The compact view is a presentation filter, not part of tool activation.
+    // Copy before applying so toggling can safely re-use the last layer context.
+    d->currentVisibilityCodes = codes;
     Q_FOREACH (QToolButton *button, d->visibilityCodes.keys()) {
-        QString code = d->visibilityCodes.value(button);
+        const QString code = d->visibilityCodes.value(button);
+        const bool inCompactView = d->showAllTools || d->essentialButtons.contains(button)
+            || button == d->selectedButton;
+        const bool flake = code.startsWith(QLatin1String("flake/"));
+        const bool always = code.endsWith(QLatin1String("/always"));
+        const bool visibleInContext = flake || always || code.isEmpty() || codes.contains(code);
 
-        if (code.startsWith(QLatin1String("flake/"))) {
-            continue;
-        }
-
-        if (code.endsWith( QLatin1String( "/always"))) {
-            button->setVisible(true);
-            button->setEnabled(true);
-        }
-        else if (code.isEmpty()) {
-            button->setVisible(true);
-            button->setEnabled( codes.count() != 0 );
-        }
-        else {
-            button->setVisible( codes.contains(code) );
+        button->setVisible(visibleInContext && inCompactView);
+        if (!flake) {
+            if (always) {
+                button->setEnabled(true);
+            } else if (code.isEmpty()) {
+                button->setEnabled(!codes.isEmpty());
+            }
         }
     }
 
@@ -337,7 +388,8 @@ void KoToolBox::toolAdded(KoToolAction *toolAction, KoCanvasController *canvas)
 {
     Q_UNUSED(canvas);
     addButton(toolAction);
-    setButtonsVisible(QList<QString>());
+    applyIconSize();
+    setButtonsVisible(d->currentVisibilityCodes);
 
 }
 
@@ -398,8 +450,7 @@ void KoToolBox::resetButtonVisibility()
         b->setVisible(true);
     }
 
-    layout()->invalidate();
-    update();
+    setButtonsVisible(d->currentVisibilityCodes);
 }
 
 void KoToolBox::disableButtonsByName(QList<QString> names)
