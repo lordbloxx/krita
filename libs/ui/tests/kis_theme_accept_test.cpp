@@ -20,6 +20,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
+#include <QTabBar>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -39,6 +40,7 @@
 #include "kis_config.h"
 #include "kis_canvas2.h"
 #include "kis_image.h"
+#include "kis_image_animation_interface.h"
 #include "kis_node.h"
 #include "kis_paint_device.h"
 #include "KisViewManager.h"
@@ -375,6 +377,45 @@ private Q_SLOTS:
         stageImage->waitForDone();
         paint->clear(mark);
         node->setDirty(mark);
+        stageImage->waitForDone();
+
+        startupCheckpoint("Validating the native animation workspace and frame strip");
+        auto *animation = window->actionCollection()->action(QStringLiteral("kritaex_animation_workspace"));
+        QVERIFY(animation && animation->isEnabled());
+        auto *timeline = window->findChild<QDockWidget *>(QStringLiteral("TimelineDocker"));
+        QVERIFY(timeline);
+        const bool timelineWasVisible = timeline->isVisible();
+        animation->trigger();
+        QTRY_VERIFY(animation->isChecked() && timeline->isVisible());
+        QCOMPARE(window->dockWidgetArea(timeline), Qt::BottomDockWidgetArea);
+        auto *modes = timeline->findChild<QTabBar *>(QStringLiteral("KritaEXAnimationTimelineModes"));
+        auto *frames = timeline->findChild<QListView *>(QStringLiteral("KritaEXAnimationFrameCards"));
+        auto *addFrame = timeline->findChild<QToolButton *>(QStringLiteral("KritaEXAnimationAddFrame"));
+        QVERIFY(modes && frames && addFrame);
+        const int savedTimelineMode = modes->currentIndex();
+        QTest::mouseClick(modes, Qt::LeftButton, Qt::NoModifier, modes->tabRect(1).center());
+        QTRY_VERIFY(frames->isVisible() && frames->model()->rowCount() > 3);
+        const QModelIndex frameThree = frames->model()->index(3, 0);
+        QCOMPARE(frameThree.data(Qt::DisplayRole).toInt(), 3);
+        QVERIFY(!frameThree.data(Qt::UserRole).toBool());
+        frames->scrollTo(frameThree);
+        QTRY_VERIFY(frames->viewport()->rect().contains(frames->visualRect(frameThree).center()));
+        QTest::mouseClick(frames->viewport(), Qt::LeftButton, Qt::NoModifier, frames->visualRect(frameThree).center());
+        QTRY_COMPARE(stageImage->animationInterface()->currentUITime(), 3);
+        QTRY_VERIFY(addFrame->isEnabled());
+        QTest::mouseClick(addFrame, Qt::LeftButton);
+        QTRY_VERIFY(frames->model()->index(3, 0).data(Qt::UserRole).toBool());
+        QTRY_VERIFY(!addFrame->isEnabled());
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("05-animation-frame-strip.png")));
+        QTest::mouseClick(modes, Qt::LeftButton, Qt::NoModifier, modes->tabRect(0).center());
+        QTRY_VERIFY(!frames->isVisible());
+        QCOMPARE(stageImage->animationInterface()->currentUITime(), 3);
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("06-animation-classic.png")));
+        modes->setCurrentIndex(savedTimelineMode);
+        animation->trigger();
+        QTRY_VERIFY(!animation->isChecked());
+        QTRY_COMPARE(timeline->isVisible(), timelineWasVisible);
+        QCOMPARE(window->activeView(), view);
 #endif
 
         QSignalSpy themeChanged(window.data(), &KisMainWindow::themeChanged);
