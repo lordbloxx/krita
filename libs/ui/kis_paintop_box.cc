@@ -1169,16 +1169,6 @@ void KisPaintopBox::saveDedicatedEraserSize()
 void KisPaintopBox::slotToggleDedicatedEraser()
 {
     const KisPaintOpPresetSP current = m_resourceProvider->currentPreset();
-    if (m_brushBeforeDedicatedEraser) {
-        const KisPaintOpPresetSP brush = m_brushBeforeDedicatedEraser;
-        const qreal brushSize = m_brushSizeBeforeDedicatedEraser;
-        setCurrentPaintop(brush);
-        if (!qFuzzyCompare(m_resourceProvider->size(), brushSize)) {
-            m_resourceProvider->setSize(brushSize);
-        }
-        return;
-    }
-
     if (!current || !m_viewManager->image() ||
         m_currTabletToolID.pointer == KoInputDevice::Pointer::Eraser) {
         // Do not take over the actual tablet eraser tip or change its saved preset.
@@ -1186,6 +1176,35 @@ void KisPaintopBox::slotToggleDedicatedEraser()
                             m_resourceProvider->eraserMode();
         m_eraseAction->setChecked(erasing);
         m_eraseModeButton->setChecked(erasing);
+        return;
+    }
+
+    // Use the live preset to identify the keyboard eraser, not only the
+    // saved pointer. A tool/canvas refresh can clear the saved transition.
+    if (current == m_dedicatedEraserPreset) {
+        KisPaintOpPresetSP brush = m_brushBeforeDedicatedEraser;
+        const bool restoreSize = brush && brush != m_dedicatedEraserPreset;
+        if (!restoreSize) {
+            brush = m_tabletToolMap.value(m_currTabletToolID).preset;
+            if (!brush || brush == m_dedicatedEraserPreset) {
+                brush = m_resourceProvider->previousPreset();
+            }
+            if (!brush || brush == m_dedicatedEraserPreset) {
+                findDefaultPresets();
+                brush = KisResourceServerProvider::instance()->paintOpPresetServer()
+                            ->resource("", "", m_defaultPresetName);
+            }
+            KisConfig(false).writeEntry(QStringLiteral("KritaEXDedicatedEraserSize"),
+                                        m_resourceProvider->size());
+        }
+        if (brush && brush != m_dedicatedEraserPreset) {
+            const qreal brushSize = m_brushSizeBeforeDedicatedEraser;
+            setCurrentPaintop(brush);
+            if (restoreSize && !qFuzzyCompare(m_resourceProvider->size(), brushSize)) {
+                m_resourceProvider->setSize(brushSize);
+            }
+        }
+        updateCompositeOp(m_resourceProvider->currentCompositeOp());
         return;
     }
 
@@ -1203,9 +1222,12 @@ void KisPaintopBox::slotToggleDedicatedEraser()
         m_dedicatedEraserPreset->setName(i18n("Dedicated Eraser"));
     }
 
-    m_brushBeforeDedicatedEraser = current;
-    m_brushSizeBeforeDedicatedEraser = m_resourceProvider->size();
+    const qreal brushSize = m_resourceProvider->size();
+    // Activating the freehand tool can synchronously reselect its preset.
+    // Record the transition afterwards so that reselection cannot consume it.
     m_viewManager->toolManager()->switchToolRequested("KritaShape/KisToolBrush");
+    m_brushBeforeDedicatedEraser = current;
+    m_brushSizeBeforeDedicatedEraser = brushSize;
     setCurrentPaintop(m_dedicatedEraserPreset);
 
     const qreal size = KisConfig(true).readEntry<qreal>(QStringLiteral("KritaEXDedicatedEraserSize"),
