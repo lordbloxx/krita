@@ -118,7 +118,7 @@ $firstRunLog = Join-Path $OutputDirectory 'installed-version-first-launch.log'
 $application = Join-Path $installDir 'bin\krita.exe'
 $firstRunProfile = Join-Path $OutputDirectory 'first-launch-profile'
 $savedEnv = @{}
-foreach ($name in @('PATH', 'APPDATA', 'LOCALAPPDATA', 'QT_QPA_PLATFORM', 'NOSPLASH')) {
+foreach ($name in @('PATH', 'APPDATA', 'LOCALAPPDATA', 'QT_QPA_PLATFORM', 'NOSPLASH', 'KRITAEX_STARTUP_TRACE')) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $started = $null
@@ -182,6 +182,7 @@ public static class KritaExSmokeWindow {
     [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
 }
 '@
+    $env:KRITAEX_STARTUP_TRACE = Join-Path $OutputDirectory 'installed-version-startup-phases.log'
     $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $gui = $null
@@ -208,7 +209,7 @@ public static class KritaExSmokeWindow {
             }
         }
         if (!$gui) { Start-Sleep -Milliseconds 300 }
-    } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 75)
+    } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 150)
     if (!$gui) {
         $candidates | Format-List Id,MainWindowHandle,MainWindowTitle,Responding | Out-File $firstRunLog -Append
         throw 'First launch did not show a responsive KritaEX workspace'

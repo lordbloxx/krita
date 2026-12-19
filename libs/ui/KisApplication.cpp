@@ -24,6 +24,7 @@
 #endif
 
 #include <QStandardPaths>
+#include <QDateTime>
 #include <QScreen>
 #include <QDir>
 #include <QFile>
@@ -396,6 +397,20 @@ bool KisApplication::event(QEvent *event)
 }
 
 
+namespace {
+void traceKritaExStartup(const char *phase)
+{
+    static const QString path = qEnvironmentVariable("KRITAEX_STARTUP_TRACE");
+    if (path.isEmpty()) return;
+    QFile log(path);
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) return;
+    log.write(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toUtf8());
+    log.write(" ");
+    log.write(phase);
+    log.write("\n");
+}
+}
+
 bool KisApplication::registerResources()
 {
     KisScopedPerformanceLogger perfLog(QStringLiteral("KisApplication::registerResources"));
@@ -452,10 +467,12 @@ bool KisApplication::registerResources()
     QString databaseLocation = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 #endif
 
+    traceKritaExStartup("Initializing resource database");
     if (!KisResourceCacheDb::initialize(databaseLocation)) {
         QMessageBox::critical(qApp->activeWindow(), i18nc("@title:window", "Krita: Fatal error"), i18n("%1\n\nKrita will quit now.", KisResourceCacheDb::lastError()));
     }
 
+    traceKritaExStartup("Initializing resource locator");
     KisResourceLocator::LocatorError r = KisResourceLocator::instance()->initialize(KoResourcePaths::getApplicationRoot() + "/share/krita");
     connect(KisResourceLocator::instance(), SIGNAL(progressMessage(const QString&)), this, SLOT(setSplashScreenLoadingText(const QString&)));
     if (r != KisResourceLocator::LocatorError::Ok && qApp->inherits("KisApplication")) {
@@ -520,6 +537,7 @@ bool KisApplication::start(const KisApplicationArguments &args)
         cfg.setCanvasState("OPENGL_FAILED");
     }
 
+    traceKritaExStartup("Initializing Globals");
     setSplashScreenLoadingText(i18n("Initializing Globals..."));
     processEvents();
     initializeGlobals(args);
@@ -540,6 +558,7 @@ bool KisApplication::start(const KisApplicationArguments &args)
     bool showmainWindow = (!exportAs && !exportSequence); // would be !batchRun;
 
 #ifndef Q_OS_ANDROID
+    traceKritaExStartup("About to show the startup icon");
     const bool showSplashScreen = !d->batchRun && qEnvironmentVariableIsEmpty("NOSPLASH");
     if (showSplashScreen && d->splashScreen) {
         d->splashScreen->show();
@@ -548,6 +567,7 @@ bool KisApplication::start(const KisApplicationArguments &args)
     }
 #endif
 
+    traceKritaExStartup("Applying startup palette");
     KConfigGroup group(KSharedConfig::openConfig(), "theme");
 #ifndef Q_OS_HAIKU
     Digikam::ThemeManager themeManager;
@@ -565,15 +585,18 @@ bool KisApplication::start(const KisApplicationArguments &args)
     setSplashScreenLoadingText(i18n("Loading plugins..."));
     processEvents();
     // Load the plugins
+    traceKritaExStartup("Loading plugins");
     loadPlugins();
 
     // Load all resources
     setSplashScreenLoadingText(i18n("Loading resources..."));
     processEvents();
+    traceKritaExStartup("Registering resources");
     if (!registerResources()) {
         return false;
     }
 
+    traceKritaExStartup("Resources registered; creating workspace");
     KisPart *kisPart = KisPart::instance();
     if (needsMainWindow) {
         // show a mainWindow asap, if we want that
@@ -639,6 +662,7 @@ bool KisApplication::start(const KisApplicationArguments &args)
         checkAutosaveFiles();
     }
 
+    traceKritaExStartup("Workspace initialization returned");
     setSplashScreenLoadingText(QString()); // done loading, so clear out label
 #ifdef Q_OS_ANDROID
     KisAndroidDonations::setLoaded(true);
