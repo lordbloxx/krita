@@ -2639,6 +2639,38 @@ QDockWidget* KisMainWindow::createDockWidget(KoDockFactoryBase* factory)
         dockWidget->setObjectName(factory->id());
         dockWidget->setParent(this);
 
+        const QString panelId = factory->id();
+        if (panelId == QLatin1String("ToolBox") ||
+            panelId == QLatin1String("ColorSelectorNg") ||
+            panelId == QLatin1String("KisLayerBox") ||
+            panelId == QLatin1String("PaletteDocker")) {
+            const QPointer<QDockWidget> panel(dockWidget);
+            const QString originalStyle = panel->styleSheet();
+            const auto updatePanelFrame = [panel, panelId, originalStyle] {
+                if (!panel) return;
+                // Style only the frame. Native buttons, layer rows and color
+                // widgets retain their own styles and editing behavior.
+                const QPalette palette = qApp->palette();
+                const QColor base = palette.color(QPalette::Window);
+                const QColor accent = palette.color(QPalette::Highlight);
+                const QColor outline = KisPaintingTweaks::blendColors(base, accent, 0.69);
+                const QString sheet = originalStyle + QStringLiteral(R"(
+                    QDockWidget#%1 {
+                        background-color: %2;
+                        border: 1px solid %3;
+                        border-radius: 8px;
+                    }
+                )").arg(panelId, base.name(), outline.name());
+                if (panel->styleSheet() != sheet) panel->setStyleSheet(sheet);
+            };
+            connect(this, &KisMainWindow::themeChanged, dockWidget, updatePanelFrame);
+            if (d->themeManager) {
+                connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged,
+                        dockWidget, updatePanelFrame);
+            }
+            updatePanelFrame();
+        }
+
         if (dockWidget->widget() && dockWidget->widget()->layout())
             dockWidget->widget()->layout()->setContentsMargins(1, 1, 1, 1);
 
@@ -2953,6 +2985,12 @@ bool KisMainWindow::applyExDrawingWorkspace()
         colors->raise();
     }
     placeDock(presets, Qt::BottomDockWidgetArea);
+    // Request a narrow starting width; Qt still enforces the dock's minimum
+    // and leaves it freely resizable, including when all tools are expanded.
+    const KConfigGroup toolBoxConfig(KSharedConfig::openConfig(), "KoToolBox");
+    if (!toolBoxConfig.readEntry("KritaEXShowAllTools", false)) {
+        resizeDocks({tools}, {qMax(40, tools->minimumSizeHint().width())}, Qt::Horizontal);
+    }
 #ifdef Q_OS_WIN
     if (d->exDocumentChromeAction) {
         // EX has its own document actions and brush controls. Avoid stacking the
