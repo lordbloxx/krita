@@ -178,6 +178,11 @@ private Q_SLOTS:
         QVERIFY(moreTools && brushTool && lineTool && disabledTool);
         QTRY_VERIFY(moreTools->isVisible() && brushTool->isVisible());
         QVERIFY(!moreTools->isChecked() && lineTool->isHidden() && disabledTool->isHidden());
+        const auto centerInToolbox = [toolbox](QToolButton *button) {
+            return button->mapTo(toolbox, button->rect().center());
+        };
+        QTRY_COMPARE(centerInToolbox(brushTool).x(), centerInToolbox(moreTools).x());
+        QVERIFY(centerInToolbox(brushTool).y() < centerInToolbox(moreTools).y());
 
         QTest::mouseClick(moreTools, Qt::LeftButton);
         QTRY_VERIFY(lineTool->isVisible() && lineTool->isEnabled());
@@ -188,6 +193,7 @@ private Q_SLOTS:
 
         QTest::mouseClick(moreTools, Qt::LeftButton);
         QTRY_VERIFY(!moreTools->isChecked() && lineTool->isVisible() && lineTool->isChecked());
+        QTRY_COMPARE(centerInToolbox(brushTool).x(), centerInToolbox(lineTool).x());
         QTest::mouseClick(brushTool, Qt::LeftButton);
         QTRY_VERIFY(brushTool->isChecked() && lineTool->isHidden());
         QVERIFY(!toolboxConfig.readEntry("KritaEXShowAllTools", true));

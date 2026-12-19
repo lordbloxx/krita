@@ -273,13 +273,16 @@ public:
 
     QSize sizeHint() const override
     {
-        // Prefer showing two rows/columns by default
-        QSize twoIcons = static_cast<Section*> (m_sections[0]->widget())->iconSize() * 2;
-        const int length = doLayout(QRect(QPoint(), twoIcons), false);
+        if (m_sections.isEmpty()) return QSize();
+        // Reserve one track for the essentials rail; the expanded toolbox
+        // retains the original two-track preferred size and flexible wrapping.
+        const QSize desired = static_cast<Section*>(m_sections.first()->widget())->iconSize()
+            * (m_singleTrack ? 1 : 2);
+        const int length = doLayout(QRect(QPoint(), desired), false);
         if (m_orientation == Qt::Vertical) {
-            return QSize(twoIcons.width(), length);
+            return QSize(desired.width(), length);
         } else {
-            return QSize(length, twoIcons.height());
+            return QSize(length, desired.height());
         }
     }
 
@@ -381,6 +384,14 @@ public:
         }
     }
 
+    void setSingleTrack(bool single)
+    {
+        if (m_singleTrack == single) return;
+        m_singleTrack = single;
+        invalidate();
+        parentWidget()->updateGeometry();
+    }
+
     bool isCompact()
     {
         return m_compact;
@@ -413,7 +424,7 @@ private:
         :
             Section::SeparatorLeft;
 
-        const int maxColumns = qMax(1, (maxWidth / iconWidth));
+        const int maxColumns = m_singleTrack ? 1 : qMax(1, (maxWidth / iconWidth));
 
         int y = 0;
         int offset = 0;
@@ -439,6 +450,10 @@ private:
 
             if (firstSection) {
                 firstSection = false;
+                if (notDryRun) {
+                    section->setOnset(0);
+                    section->setSeparator(Section::SeparatorNone);
+                }
             } else {
                 if (m_compact) {
                     // start on a new row if the current row is full
@@ -510,6 +525,7 @@ private:
     QList <QWidgetItem*> m_sections;
     Qt::Orientation m_orientation;
     bool m_compact;
+    bool m_singleTrack {false};
 };
 
 #endif

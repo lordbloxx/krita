@@ -107,6 +107,7 @@ KoToolBox::KoToolBox()
     KConfigGroup cfg =  KSharedConfig::openConfig()->group("KoToolBox");
     d->iconSize = cfg.readEntry("iconSize", toolbuttonSize);
     d->showAllTools = cfg.readEntry("KritaEXShowAllTools", false);
+    d->layout->setSingleTrack(!d->showAllTools);
 
     auto *overflow = new Section(this);
     d->addSection(overflow, QStringLiteral("~KritaEXOverflow"));
@@ -127,6 +128,7 @@ KoToolBox::KoToolBox()
     describeOverflow();
     connect(d->moreTools, &QToolButton::toggled, this, [this, describeOverflow](bool expanded) {
         d->showAllTools = expanded;
+        d->layout->setSingleTrack(!expanded);
         KSharedConfig::openConfig()->group("KoToolBox").writeEntry("KritaEXShowAllTools", expanded);
         describeOverflow();
         setButtonsVisible(d->currentVisibilityCodes);
