@@ -274,25 +274,18 @@ jobs:
             D:/ks/Krita-EX-win-x64.zip
             D:/ks/Krita-EX-win-x64.zip.sha256
           if-no-files-found: error
-      - name: Build and smoke-test unsigned Inno Setup candidate
+      - name: Collect exact installer build inputs
         shell: pwsh
-        timeout-minutes: 25
         run: |
-          & D:\ks\krita\packaging\windows\installer\build-kritaex-setup.ps1 `
-            -StagingParent D:\ks\smoke -RepositoryRoot D:\ks\krita `
-            -OfficialIco D:\ks\krita\_build\krita\krita.ico `
-            -OutputDirectory D:\ks\installer -BuildInputs D:\ks\build-inputs.txt
+          $inputs = 'D:\ks\installer-inputs'
+          New-Item -ItemType Directory -Path $inputs | Out-Null
+          Copy-Item -LiteralPath 'D:\ks\krita\_build\krita\krita.ico','D:\ks\build-inputs.txt' -Destination $inputs
       - uses: actions/upload-artifact@v4
         with:
-          name: KritaEX-v0.5-Inno-Setup-candidate
-          path: |
-            D:/ks/installer/KritaEX-v0.5-Setup.exe
-            D:/ks/installer/KritaEX-v0.5-Setup.exe.sha256
-            D:/ks/installer/KritaEX-v0.5-Source.zip
-            D:/ks/installer/KritaEX-v0.5-Source.zip.sha256
-            D:/ks/installer/BUILD-INPUTS.txt
+          name: kritaex-installer-inputs
+          path: D:/ks/installer-inputs/
           if-no-files-found: error
-          compression-level: 0
+          retention-days: 3
       # Preserve the candidate for debugging, not as a verified release.
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && steps.build_package.outcome == 'success' && steps.portable_smoke.outcome == 'failure' }}
@@ -317,6 +310,60 @@ jobs:
             D:/ks/build-inputs.txt
             D:/ks/ccache-stats.txt
             D:/ks/theme-native-*.log
+  installer:
+    # A new VM has no resource cache, recent files or custom theme from the
+    # Qt fixture or the portable PNG/KRA round trip.
+    needs: portable
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: krita
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Krita-EX-win-x64
+          path: D:/ks/portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: kritaex-installer-inputs
+          path: D:/ks/inputs
+      - name: Verify and extract the tested portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $package = 'D:\ks\portable\Krita-EX-win-x64.zip'
+          $expected = (Get-Content -LiteralPath "$package.sha256" -Raw).Trim()
+          if ($expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ine $expected) {
+            throw 'Portable package SHA256 did not match the verified build'
+          }
+          7z x $package -oD:\ks\smoke -y
+      - name: Build and smoke-test unsigned Inno Setup candidate
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          & "$env:GITHUB_WORKSPACE\krita\packaging\windows\installer\build-kritaex-setup.ps1" `
+            -StagingParent D:\ks\smoke -RepositoryRoot "$env:GITHUB_WORKSPACE\krita" `
+            -OfficialIco D:\ks\inputs\krita.ico `
+            -OutputDirectory D:\ks\installer -BuildInputs D:\ks\inputs\build-inputs.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KritaEX-v0.5-Inno-Setup-candidate
+          path: |
+            D:/ks/installer/KritaEX-v0.5-Setup.exe
+            D:/ks/installer/KritaEX-v0.5-Setup.exe.sha256
+            D:/ks/installer/KritaEX-v0.5-Source.zip
+            D:/ks/installer/KritaEX-v0.5-Source.zip.sha256
+            D:/ks/installer/BUILD-INPUTS.txt
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installer-diagnostics
+          path: |
             D:/ks/installer/setup.log
             D:/ks/installer/uninstall.log
             D:/ks/installer/installed-version*.log
