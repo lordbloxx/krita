@@ -1060,6 +1060,11 @@ void KisPaintopBox::slotCanvasResourceChanged(int key, const QVariant &value)
              * Update currently selected preset in both the popup widgets
              */
             m_presetsChooserPopup->canvasResourceChanged(preset);
+            // Updating the editor selection is a reflection of the active
+            // canvas preset, not a user choosing a library resource. Its
+            // selection signal otherwise re-enters resourceSelected() and
+            // can replace the private eraser with the bundled original.
+            const QSignalBlocker blockPresetSelection(m_presetsEditor);
             m_presetsEditor->currentPresetChanged(preset);
 
             // Track the current preset for settings changes in the stroke preview cache
@@ -1220,6 +1225,12 @@ void KisPaintopBox::slotToggleDedicatedEraser()
         // picker, pen preset, or physical tablet eraser preset.
         m_dedicatedEraserPreset = source->clone().dynamicCast<KisPaintOpPreset>();
         m_dedicatedEraserPreset->setName(i18n("Dedicated Eraser"));
+        // Unlike its source, this session-only preset has no library identity.
+        // Resource pickers must not resolve it to the registered Eraser Circle.
+        m_dedicatedEraserPreset->setResourceId(-1);
+        m_dedicatedEraserPreset->setStorageLocation(QString());
+        m_dedicatedEraserPreset->setFilename(QStringLiteral("kritaex-dedicated-eraser.kpp"));
+        m_dedicatedEraserPreset->setMD5Sum(QString());
     }
 
     const qreal brushSize = m_resourceProvider->size();
