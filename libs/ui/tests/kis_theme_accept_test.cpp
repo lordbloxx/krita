@@ -423,6 +423,17 @@ private Q_SLOTS:
         node->setDirty(mark);
         stageImage->waitForDone();
 
+        const auto traceDrawingLayout = [&](const char *checkpoint) {
+            for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff", "PresetDocker",
+                                     "KritaExBrushCards", "KritaExBrushTabs"}) {
+                const auto *widget = window->findChild<QWidget *>(QString::fromLatin1(name));
+                const QByteArray color = widget ? widget->palette().color(QPalette::Highlight).name().toLatin1() : QByteArray("-");
+                std::fprintf(stderr, "Drawing layout (%s): %s visible=%d hidden=%d accent=%s\n", checkpoint, name,
+                             widget ? int(widget->isVisible()) : -1, widget ? int(widget->isHidden()) : -1, color.constData());
+            }
+            std::fflush(stderr);
+        };
+        traceDrawingLayout("before animation");
         startupCheckpoint("Validating the native animation workspace and frame strip");
         auto *animation = window->actionCollection()->action(QStringLiteral("kritaex_animation_workspace"));
         QVERIFY(animation && animation->isEnabled());
@@ -459,6 +470,7 @@ private Q_SLOTS:
         animation->trigger();
         QTRY_VERIFY(!animation->isChecked());
         QTRY_COMPARE(timeline->isVisible(), timelineWasVisible);
+        traceDrawingLayout("after animation restored");
         QCOMPARE(window->activeView(), view);
 #endif
 
@@ -477,6 +489,9 @@ private Q_SLOTS:
         dialog->setCurrentColor(requested);
         QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), requested);
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+#ifdef Q_OS_WIN
+        traceDrawingLayout("theme preview");
+#endif
         startupCheckpoint("Canceling preview using Escape");
         QTest::keyClick(dialog.data(), Qt::Key_Escape);
         QTRY_VERIFY(dialog.isNull());
@@ -507,6 +522,9 @@ private Q_SLOTS:
         QCOMPARE(window->activeView(), view);
         QCOMPARE(view->document(), document);
         QCOMPARE(qApp->palette().color(QPalette::Highlight), requested);
+#ifdef Q_OS_WIN
+        traceDrawingLayout("theme committed");
+#endif
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
 
         if (!qEnvironmentVariableIsSet("KRITAEX_THEME_PRESERVE_FOR_RESTART")) {
