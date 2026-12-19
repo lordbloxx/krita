@@ -214,9 +214,28 @@ private Q_SLOTS:
         QVERIFY(resources->currentCompositeOp() != QStringLiteral("erase"));
         const qreal previousBrushSize = resources->size();
         resources->setSize(18.0);
+        auto *eraseAction = window->actionCollection()->action(QStringLiteral("erase_action"));
+        QVERIFY(eraseAction);
+        QSignalSpy eraserTriggers(eraseAction, &QAction::triggered);
+        QVERIFY(eraserTriggers.isValid());
+        const auto traceEraser = [&](const char *step) {
+            const KisPaintOpPresetSP active = resources->currentPreset();
+            const QByteArray presetName = active ? active->name().toUtf8() : QByteArray("<none>");
+            const QWidget *focus = QApplication::focusWidget();
+            std::fprintf(stderr,
+                         "Eraser trace (%s): triggers=%lld enabled=%d checked=%d focus=%s preset=%s size=%.2f composite=%s\n",
+                         step, static_cast<long long>(eraserTriggers.count()), int(eraseAction->isEnabled()),
+                         int(eraseAction->isChecked()), focus ? focus->metaObject()->className() : "<none>",
+                         presetName.constData(), double(resources->size()),
+                         resources->currentCompositeOp().toUtf8().constData());
+            std::fflush(stderr);
+        };
         window->activateWindow();
         shortcutCanvas->setFocus(Qt::OtherFocusReason);
+        traceEraser("before E1");
         QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        traceEraser("after E1");
+        QTRY_COMPARE(eraserTriggers.count(), 1);
         QTRY_VERIFY(resources->currentPreset() != beforeEraser);
         QTRY_COMPARE(resources->currentCompositeOp(), QStringLiteral("erase"));
         const KisPaintOpPresetSP keyboardEraser = resources->currentPreset();
@@ -224,7 +243,10 @@ private Q_SLOTS:
         resources->setSize(43.0);
         QTRY_COMPARE(resources->size(), qreal(43.0));
 
+        traceEraser("before E2");
         QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        traceEraser("after E2");
+        QTRY_COMPARE(eraserTriggers.count(), 2);
         QTRY_VERIFY(resources->currentPreset() == beforeEraser);
         QTRY_COMPARE(resources->size(), qreal(18.0));
         QVERIFY(resources->currentCompositeOp() != QStringLiteral("erase"));
