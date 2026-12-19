@@ -31,6 +31,7 @@
 #include "KisWraparoundAxis.h"
 
 class KoToolProxy;
+class QPainter;
 class KisDisplayConfig;
 
 
@@ -160,6 +161,10 @@ public: // KisCanvas2 methods
 
     /// @return true if the canvas image should be displayed in vertically mirrored mode
     void addDecoration(KisCanvasDecorationSP deco);
+
+    bool extendedCanvasVisible() const;
+    void setExtendedCanvasVisible(bool enabled);
+    void paintExtendedCanvas(QPainter &painter);
     KisCanvasDecorationSP decoration(const QString& id) const;
 
     void setDisplayFilter(QSharedPointer<KisDisplayFilter> displayFilter);
@@ -331,6 +336,9 @@ private:
     void createOpenGLCanvas();
     void updateCanvasWidgetImpl(const QRect &rc = QRect());
     void setCanvasWidget(KisAbstractCanvasWidget *widget);
+    void invalidateExtendedCanvas(const QRect &dirty);
+    void scheduleExtendedCanvasUpdate();
+    void refreshExtendedCanvasTile();
     void resetCanvas(bool useOpenGL);
     void slotSurfaceFormatChanged(const KisDisplayConfig &config);
 

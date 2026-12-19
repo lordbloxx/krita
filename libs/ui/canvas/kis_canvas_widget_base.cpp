@@ -91,6 +91,10 @@ void KisCanvasWidgetBase::drawDecorations(QPainter & gc, const QRect &updateWidg
 
     gc.setRenderHint(QPainter::SmoothPixmapTransform);
 
+    // Both the raster and OpenGL canvases use this overlay pass. The
+    // painter already has the actual viewport clip, not just the stage.
+    m_d->canvas->paintExtendedCanvas(gc);
+
     {
         KisQPainterStateSaver paintShapesState(&gc);
         gc.setTransform(m_d->coordinatesConverter->documentToWidgetTransform());

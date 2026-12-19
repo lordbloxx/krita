@@ -9,6 +9,7 @@
 
 #include "kis_canvas2.h"
 
+#include <algorithm>
 #include <functional>
 #include <numeric>
 
@@ -20,6 +21,11 @@
 #include <QScreen>
 #include <QScreen>
 #include <QWindow>
+#include <QPainter>
+#include <QRegion>
+#include <QTimer>
+
+#include <mutex>
 
 #include <kis_debug.h>
 
@@ -27,6 +33,7 @@
 #include <KoShapeManager.h>
 #include <KisSelectedShapesProxy.h>
 #include <KoColorProfile.h>
+#include <KoColorSpace.h>
 #include <KoCanvasControllerWidget.h>
 #include <KisDocument.h>
 #include <KoSelection.h>
@@ -41,6 +48,7 @@
 #include "kis_coordinates_converter.h"
 #include "kis_prescaled_projection.h"
 #include "kis_image.h"
+#include "kis_paint_device.h"
 #include "KisImageBarrierLock.h"
 #include "kis_undo_adapter.h"
 #include "flake/kis_shape_layer.h"
@@ -220,6 +228,21 @@ public:
     KoShapeManager shapeManager;
     KisSelectedShapesProxy selectedShapesProxy;
     bool currentCanvasIsOpenGL = true;
+
+    struct ExtendedTile {
+        QRect rect;
+        QImage pixels;
+        bool dirty = true;
+    };
+    QVector<ExtendedTile> extendedTiles;
+    QRect extendedViewport;
+    QRect extendedStage;
+    QRect extendedPending;
+    QMetaObject::Connection extendedDirtyConnection;
+    QMetaObject::Connection extendedColorConnection;
+    bool extendedEnabled = false;
+    bool extendedScheduled = false;
+    bool extendedPendingInvalidated = false;
     std::optional<ShapeLifetimeWrapper> groupModeShapeWrapper;
 
     int openGLFilterMode = 0;
@@ -1248,6 +1271,175 @@ void KisCanvas2::updateCanvasWidgetImpl(const QRect &rc)
 void KisCanvas2::updateCanvas()
 {
     updateCanvasWidgetImpl();
+}
+
+bool KisCanvas2::extendedCanvasVisible() const
+{
+    return m_d->extendedEnabled;
+}
+
+void KisCanvas2::setExtendedCanvasVisible(bool enabled)
+{
+    if (m_d->extendedEnabled == enabled || !m_d->view || !m_d->canvasWidget) return;
+
+    // This is a view preference: it never replaces the document bounds.
+    const KisImageSP img = image();
+    if (!img) return;
+    m_d->extendedEnabled = enabled;
+    if (enabled) {
+        m_d->extendedDirtyConnection =
+            connect(img.data(), &KisImage::sigOffstageProjectionDirty, this,
+                    &KisCanvas2::invalidateExtendedCanvas, Qt::QueuedConnection);
+        m_d->extendedColorConnection =
+            connect(displayColorConverter(), &KisDisplayColorConverter::displayConfigurationChanged,
+                    this, [this] { invalidateExtendedCanvas(QRect()); }, Qt::QueuedConnection);
+    } else {
+        disconnect(m_d->extendedDirtyConnection);
+        disconnect(m_d->extendedColorConnection);
+        m_d->extendedTiles.clear();
+        m_d->extendedViewport = QRect();
+        m_d->extendedStage = QRect();
+        // Leave a queued tile in flight until the scheduler drains it. A
+        // rapid off/on must not start a second projection batch on top of it.
+        m_d->extendedPendingInvalidated = true;
+    }
+    updateCanvasDecorations();
+}
+
+void KisCanvas2::invalidateExtendedCanvas(const QRect &dirty)
+{
+    if (!m_d->extendedEnabled) return;
+    for (auto &tile : m_d->extendedTiles) {
+        if (dirty.isEmpty() || dirty.intersects(tile.rect)) tile.dirty = true;
+    }
+    if (dirty.isEmpty() || dirty.intersects(m_d->extendedPending)) {
+        m_d->extendedPendingInvalidated = true;
+    }
+    scheduleExtendedCanvasUpdate();
+}
+
+void KisCanvas2::scheduleExtendedCanvasUpdate()
+{
+    if (m_d->extendedScheduled || !m_d->extendedEnabled) return;
+    m_d->extendedScheduled = true;
+    QTimer::singleShot(24, this, &KisCanvas2::refreshExtendedCanvasTile);
+}
+
+void KisCanvas2::refreshExtendedCanvasTile()
+{
+    m_d->extendedScheduled = false;
+    if (!m_d->extendedEnabled || !m_d->view || !m_d->canvasWidget ||
+        !canvasWidget()->isVisible() || wrapAroundViewingMode()) {
+        return;
+    }
+    const KisImageSP img = image();
+    if (!img || img->wrapAroundModePermitted() || img->currentLevelOfDetail() != 0) return;
+
+    if (!m_d->extendedPending.isEmpty()) {
+        // Read a completed tile only after the native scheduler has finished.
+        // A busy pen stroke must never block the GUI waiting for a tile.
+        KisImageReadOnlyBarrierLockAdapter adapter(img);
+        std::unique_lock<KisImageReadOnlyBarrierLockAdapter> lock(adapter, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            scheduleExtendedCanvasUpdate();
+            return;
+        }
+        for (auto &tile : m_d->extendedTiles) {
+            if (tile.rect != m_d->extendedPending || m_d->extendedPendingInvalidated) continue;
+            // Read just the tile, never clone or convert the full sparse
+            // projection. Off-stage color passes through the display profile.
+            const KisPaintDeviceSP projection = img->projection();
+            const auto *colorSpace = projection->colorSpace();
+            const int pixelCount = tile.rect.width() * tile.rect.height();
+            QByteArray pixels(pixelCount * colorSpace->pixelSize(), Qt::Uninitialized);
+            projection->readBytes(reinterpret_cast<quint8 *>(pixels.data()), tile.rect);
+            tile.pixels = displayColorConverter()->toQImage(
+                colorSpace, reinterpret_cast<const quint8 *>(pixels.constData()), tile.rect.size());
+            tile.dirty = false;
+            break;
+        }
+        m_d->extendedPending = QRect();
+        m_d->extendedPendingInvalidated = false;
+        lock.unlock();
+        updateCanvasDecorations();
+    }
+
+    for (const auto &tile : m_d->extendedTiles) {
+        if (!tile.dirty) continue;
+        if (img->requestOffstageProjection(tile.rect)) {
+            m_d->extendedPending = tile.rect;
+            m_d->extendedPendingInvalidated = false;
+            scheduleExtendedCanvasUpdate();
+        }
+        break; // At most one patch request in flight per view.
+    }
+}
+
+void KisCanvas2::paintExtendedCanvas(QPainter &painter)
+{
+    if (!m_d->extendedEnabled || !m_d->view || !m_d->canvasWidget ||
+        wrapAroundViewingMode()) return;
+    const KisImageSP img = image();
+    if (!img || img->wrapAroundModePermitted() || img->currentLevelOfDetail() != 0) return;
+
+    const QRect stage = img->bounds();
+    const QRect viewport = coordinatesConverter()->widgetToImage(
+        QRectF(canvasWidget()->rect())).toAlignedRect();
+    if (stage != m_d->extendedStage || viewport != m_d->extendedViewport) {
+        if (stage != m_d->extendedStage) {
+            m_d->extendedTiles.clear();
+            m_d->extendedPendingInvalidated = true;
+        }
+        m_d->extendedStage = stage;
+        m_d->extendedViewport = viewport;
+        const QRegion visible = QRegion(viewport).subtracted(QRegion(stage));
+        QVector<KisCanvas2Private::ExtendedTile> planned;
+        // Bounded per-view cache. A tile is never larger than 256², and
+        // only visible off-stage areas enter the scheduler.
+        constexpr int tileSize = 256;
+        constexpr int tileCount = 16;
+        planned.reserve(tileCount);
+        // Share the budget across all exposed sides rather than filling
+        // the entire top strip before displaying the left and right strips.
+        const int perSide = qMax(1, tileCount / qMax(1, visible.rectCount()));
+        for (const QRect &side : visible) {
+            if (planned.size() >= tileCount) break;
+            int used = 0;
+            for (qint64 y = side.top(); y <= side.bottom() && used < perSide; y += tileSize) {
+                for (qint64 x = side.left(); x <= side.right() && used < perSide; x += tileSize) {
+                    const QRect rect(int(x), int(y),
+                                     int(qMin<qint64>(tileSize, qint64(side.right()) - x + 1)),
+                                     int(qMin<qint64>(tileSize, qint64(side.bottom()) - y + 1)));
+                    const auto end = m_d->extendedTiles.cend();
+                    const auto cached = std::find_if(m_d->extendedTiles.cbegin(), end,
+                                                    [&](const auto &tile) { return tile.rect == rect; });
+                    planned.append(cached != end ? *cached : KisCanvas2Private::ExtendedTile{rect, QImage(), true});
+                    ++used;
+                }
+            }
+        }
+        m_d->extendedTiles.swap(planned);
+    }
+
+    if (!m_d->extendedPending.isEmpty() ||
+        std::any_of(m_d->extendedTiles.cbegin(), m_d->extendedTiles.cend(),
+                    [](const auto &tile) { return tile.dirty; })) {
+        scheduleExtendedCanvasUpdate();
+    }
+
+    painter.save();
+    painter.setTransform(coordinatesConverter()->imageToWidgetTransform());
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    for (const auto &tile : m_d->extendedTiles) {
+        if (!tile.pixels.isNull()) painter.drawImage(tile.rect.topLeft(), tile.pixels);
+    }
+    QPen stagePen(qApp->palette().color(QPalette::Highlight));
+    stagePen.setCosmetic(true);
+    stagePen.setStyle(Qt::DashLine);
+    painter.setPen(stagePen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(QRectF(stage));
+    painter.restore();
 }
 
 QRect KisCanvas2::KisCanvas2Private::docUpdateRectToWidget(const QRectF &docRect)

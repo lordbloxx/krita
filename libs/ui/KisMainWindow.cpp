@@ -3702,6 +3702,20 @@ void KisMainWindow::installKritaExChrome()
             if (action->isVisible()) applicationMenu->addAction(action);
         }
         applicationMenu->addSeparator();
+        if (auto *view = activeView()) {
+            const QPointer<KisCanvas2> canvas(view->canvasBase());
+            if (canvas) {
+                auto *extended = applicationMenu->addAction(i18nc("@option:check", "Extended Canvas"));
+                extended->setObjectName(QStringLiteral("KritaEXExtendedCanvas"));
+                extended->setToolTip(i18n("Show artwork outside the export area without resizing the document"));
+                extended->setCheckable(true);
+                extended->setChecked(canvas->extendedCanvasVisible());
+                extended->setEnabled(!canvas->wrapAroundViewingMode());
+                connect(extended, &QAction::toggled, canvas.data(), [canvas](bool enabled) {
+                    if (canvas) canvas->setExtendedCanvasVisible(enabled);
+                });
+            }
+        }
         auto *classic = applicationMenu->addAction(i18nc("@option:check", "Show Traditional Menu Bar"));
         classic->setCheckable(true);
         classic->setChecked(menuBar()->maximumHeight() != 0);
