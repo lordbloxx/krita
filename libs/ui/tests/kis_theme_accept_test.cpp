@@ -15,6 +15,8 @@
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QStringList>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
@@ -96,6 +98,26 @@ private Q_SLOTS:
         // resource discovery and the blank workspace, before touching the UI.
         auto *app = qobject_cast<KisApplication *>(qApp);
         QVERIFY(app);
+#ifdef Q_OS_WIN
+        KConfigGroup toolboxConfig(KSharedConfig::openConfig(), "KoToolBox");
+        const bool testToolbox = !qEnvironmentVariableIsSet("KRITAEX_THEME_VERIFY_RESTART");
+        const bool hadExpanded = toolboxConfig.hasKey("KritaEXShowAllTools");
+        const bool oldExpanded = toolboxConfig.readEntry("KritaEXShowAllTools", false);
+        const bool hadDisabled = toolboxConfig.hasKey("disabledTools");
+        const auto oldDisabled = toolboxConfig.readEntry("disabledTools", QStringList());
+        const QString disabledToolId = QStringLiteral("KritaShape/KisToolEllipse");
+        const auto restoreToolbox = qScopeGuard([&] {
+            if (!testToolbox) return;
+            if (hadExpanded) toolboxConfig.writeEntry("KritaEXShowAllTools", oldExpanded);
+            else toolboxConfig.deleteEntry("KritaEXShowAllTools");
+            if (hadDisabled) toolboxConfig.writeEntry("disabledTools", oldDisabled);
+            else toolboxConfig.deleteEntry("disabledTools");
+        });
+        if (testToolbox) {
+            toolboxConfig.writeEntry("KritaEXShowAllTools", false);
+            toolboxConfig.writeEntry("disabledTools", QStringList{disabledToolId});
+        }
+#endif
         startupCheckpoint("Starting the installed Krita application");
         QVERIFY(app->start(KisApplicationArguments(*app)));
         QPointer<KisMainWindow> window(KisPart::instance()->currentMainwindow());
@@ -144,6 +166,31 @@ private Q_SLOTS:
         auto *workspace = window->findChild<QAction *>(QStringLiteral("KritaEXDrawingWorkspace"));
         QVERIFY(workspace);
         workspace->trigger();
+        // Test through the native docker. A hidden secondary tool is re-exposed
+        // by the overflow control, but explicitly disabled tools stay disabled.
+        auto *toolbox = window->findChild<QDockWidget *>(QStringLiteral("ToolBox"));
+        QVERIFY(toolbox);
+        QTRY_VERIFY(toolbox->isVisible());
+        auto *moreTools = toolbox->findChild<QToolButton *>(QStringLiteral("KritaEXMoreTools"));
+        auto *brushTool = toolbox->findChild<QToolButton *>(QStringLiteral("KritaShape/KisToolBrush"));
+        auto *lineTool = toolbox->findChild<QToolButton *>(QStringLiteral("KritaShape/KisToolLine"));
+        auto *disabledTool = toolbox->findChild<QToolButton *>(disabledToolId);
+        QVERIFY(moreTools && brushTool && lineTool && disabledTool);
+        QTRY_VERIFY(moreTools->isVisible() && brushTool->isVisible());
+        QVERIFY(!moreTools->isChecked() && lineTool->isHidden() && disabledTool->isHidden());
+
+        QTest::mouseClick(moreTools, Qt::LeftButton);
+        QTRY_VERIFY(lineTool->isVisible() && lineTool->isEnabled());
+        QVERIFY(disabledTool->isHidden() && !disabledTool->isEnabled());
+        QVERIFY(toolboxConfig.readEntry("KritaEXShowAllTools", false));
+        QTest::mouseClick(lineTool, Qt::LeftButton);
+        QTRY_VERIFY(lineTool->isChecked());
+
+        QTest::mouseClick(moreTools, Qt::LeftButton);
+        QTRY_VERIFY(!moreTools->isChecked() && lineTool->isVisible() && lineTool->isChecked());
+        QTest::mouseClick(brushTool, Qt::LeftButton);
+        QTRY_VERIFY(brushTool->isChecked() && lineTool->isHidden());
+        QVERIFY(!toolboxConfig.readEntry("KritaEXShowAllTools", true));
         auto *carousel = window->findChild<QDockWidget *>(QStringLiteral("KritaExBrushStrip"));
         QVERIFY(carousel);
         QTRY_VERIFY(carousel->isVisible());
