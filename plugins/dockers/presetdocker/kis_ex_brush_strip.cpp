@@ -357,7 +357,10 @@ void KisExBrushStrip::buildStrip()
     auto *container = new QWidget(this);
     auto *layout = new QVBoxLayout(container);
     layout->setSpacing(3);
-    layout->addWidget(buildBrushControls(container));
+    auto *brushHeader = new QHBoxLayout;
+    brushHeader->setSpacing(6);
+    brushHeader->addWidget(buildBrushControls(container), 1);
+    layout->addLayout(brushHeader);
     m_brushSettings = buildBrushSettings(container);
     layout->addWidget(m_brushSettings);
 
@@ -370,14 +373,12 @@ void KisExBrushStrip::buildStrip()
     carriageLayout->setContentsMargins(0, 0, 0, 0);
     carriageLayout->setSpacing(3);
 
-    auto *toggleRow = new QHBoxLayout;
-    toggleRow->addStretch();
     auto *toggle = new QToolButton(container);
     toggle->setObjectName(QStringLiteral("KritaExBrushCarouselToggle"));
     toggle->setAutoRaise(true);
     toggle->setFocusPolicy(Qt::TabFocus);
-    toggleRow->addWidget(toggle);
-    layout->addLayout(toggleRow);
+    toggle->setMinimumSize(30, 26);
+    brushHeader->addWidget(toggle, 0, Qt::AlignVCenter);
     layout->addWidget(carriage);
     const auto setCollapsed = [carriage, toggle](bool collapsed) {
         const bool moveFocus = collapsed && carriage->isAncestorOf(QApplication::focusWidget());
@@ -402,6 +403,18 @@ void KisExBrushStrip::buildStrip()
     tabs->setObjectName(QStringLiteral("KritaExBrushTabs"));
     tabs->setExpanding(false);
     tabs->setUsesScrollButtons(true);
+    tabs->setStyleSheet(QStringLiteral(R"(
+        QTabBar#KritaExBrushTabs::tab {
+            color: palette(window-text); background: palette(base);
+            border: 1px solid palette(mid); border-radius: 7px;
+            padding: 4px 8px; margin-right: 3px;
+        }
+        QTabBar#KritaExBrushTabs::tab:selected {
+            color: palette(highlighted-text); background: palette(highlight);
+            border-color: palette(highlight);
+        }
+        QTabBar#KritaExBrushTabs::tab:disabled { color: palette(mid); }
+    )"));
     tabs->setAccessibleName(i18n("Brush categories"));
     const auto tab = [tabs](const QString &title, const QString &url) {
         tabs->setTabData(tabs->addTab(title), url);
@@ -424,6 +437,7 @@ void KisExBrushStrip::buildStrip()
     controls->addWidget(custom);
 
     auto *search = new QLineEdit(carriage);
+    search->setObjectName(QStringLiteral("KritaExBrushSearch"));
     search->setPlaceholderText(i18n("Search brushes"));
     search->setAccessibleName(i18n("Search brushes"));
     search->setClearButtonEnabled(true);
