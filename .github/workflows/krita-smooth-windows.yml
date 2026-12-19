@@ -13,6 +13,8 @@ jobs:
     if: github.ref == 'refs/heads/krita-ex-autumn'
     runs-on: windows-2025
     timeout-minutes: 330
+    outputs:
+      installer_inputs_ready: ${{ steps.installer_inputs.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,8 +197,7 @@ jobs:
           name: KritaEX-Windows-native-ui
           path: D:/ks/native-ui/*.png
           if-no-files-found: error
-      - name: Verify portable archive loads independently
-        id: portable_smoke
+      - name: Prepare and verify packaged files
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -208,7 +209,25 @@ jobs:
           python D:\ks\krita\build-tools\ci-scripts\optimize-portable-zip.py $packages[0].FullName $optimized
           python D:\ks\krita\build-tools\ci-scripts\audit-portable-zip.py $optimized D:\ks\portable-audit.json
           7z t $optimized
+          (Get-FileHash $optimized -Algorithm SHA256).Hash | Set-Content "$optimized.sha256"
           7z x $optimized -oD:\ks\smoke -y
+          $inputs = 'D:\ks\installer-inputs'
+          New-Item -ItemType Directory -Path $inputs | Out-Null
+          Copy-Item -LiteralPath 'D:\ks\krita\_build\krita\krita.ico','D:\ks\build-inputs.txt',$optimized,"$optimized.sha256" -Destination $inputs
+      - uses: actions/upload-artifact@v4
+        id: installer_inputs
+        with:
+          name: kritaex-installer-inputs
+          path: D:/ks/installer-inputs/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Verify portable archive loads independently
+        id: portable_smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
           if ($exe.Count -ne 1) { throw 'Expected exactly one packaged krita.exe' }
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -246,6 +265,7 @@ jobs:
           # Exercise actual resource/plugin initialization and native-file open/save.
           [IO.File]::WriteAllBytes('D:\ks\smoke-input.png', [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP8z4AdMOEQH6QSAM1BAQ/oQeJvAAAAAElFTkSuQmCC'))
           function Test-Export($source, $destination, $label) {
+            $env:KRITAEX_STARTUP_TRACE = "D:\ks\version-$label-startup.log"
             $arguments = @('--nosplash', '--export', '--export-filename', $destination, $source)
             $process = Start-Process -PassThru -FilePath $launcher -ArgumentList $arguments -WorkingDirectory D:\ks -RedirectStandardOutput "D:\ks\version-$label.log" -RedirectStandardError "D:\ks\version-$label-error.log"
             if (!$process.WaitForExit(120000)) {
@@ -266,7 +286,6 @@ jobs:
           Test-Export 'D:\ks\smoke-save.kra' 'D:\ks\smoke-reopen.png' 'reopen-kra'
           $png = [IO.File]::ReadAllBytes('D:\ks\smoke-reopen.png')
           if ($png.Length -lt 24 -or [Convert]::ToHexString([byte[]]$png[0..7]) -ne '89504E470D0A1A0A' -or [Convert]::ToHexString([byte[]]$png[16..23]) -ne '0000000800000008') { throw 'Reopened canvas has incorrect format or dimensions' }
-          (Get-FileHash $optimized -Algorithm SHA256).Hash | Set-Content "$optimized.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: Krita-EX-win-x64
@@ -274,18 +293,6 @@ jobs:
             D:/ks/Krita-EX-win-x64.zip
             D:/ks/Krita-EX-win-x64.zip.sha256
           if-no-files-found: error
-      - name: Collect exact installer build inputs
-        shell: pwsh
-        run: |
-          $inputs = 'D:\ks\installer-inputs'
-          New-Item -ItemType Directory -Path $inputs | Out-Null
-          Copy-Item -LiteralPath 'D:\ks\krita\_build\krita\krita.ico','D:\ks\build-inputs.txt' -Destination $inputs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kritaex-installer-inputs
-          path: D:/ks/installer-inputs/
-          if-no-files-found: error
-          retention-days: 3
       # Preserve the candidate for debugging, not as a verified release.
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && steps.build_package.outcome == 'success' && steps.portable_smoke.outcome == 'failure' }}
@@ -314,6 +321,7 @@ jobs:
     # A new VM has no resource cache, recent files or custom theme from the
     # Qt fixture or the portable PNG/KRA round trip.
     needs: portable
+    if: ${{ !cancelled() && needs.portable.outputs.installer_inputs_ready == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -323,18 +331,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Krita-EX-win-x64
-          path: D:/ks/portable
-      - uses: actions/download-artifact@v4
-        with:
           name: kritaex-installer-inputs
           path: D:/ks/inputs
-      - name: Verify and extract the tested portable package
+      - name: Verify and extract the same-revision portable package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $package = 'D:\ks\portable\Krita-EX-win-x64.zip'
+          $package = 'D:\ks\inputs\Krita-EX-win-x64.zip'
           $expected = (Get-Content -LiteralPath "$package.sha256" -Raw).Trim()
           if ($expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ine $expected) {
             throw 'Portable package SHA256 did not match the verified build'
@@ -349,6 +353,7 @@ jobs:
             -OfficialIco D:\ks\inputs\krita.ico `
             -OutputDirectory D:\ks\installer -BuildInputs D:\ks\inputs\build-inputs.txt
       - uses: actions/upload-artifact@v4
+        if: ${{ success() && needs.portable.result == 'success' }}
         with:
           name: KritaEX-v0.5-Inno-Setup-candidate
           path: |
