@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QIcon>
+#include <QLineEdit>
 #include <QListView>
 #include <QToolButton>
 #include <QToolBar>
@@ -292,6 +293,49 @@ private Q_SLOTS:
         QTest::mouseClick(toggle, Qt::LeftButton);
         QTRY_VERIFY(cards->isVisible());
         QCOMPARE(cards->currentIndex(), QModelIndex(selected));
+
+        // Repeat the eraser round trip for a preset picked through the
+        // actual search UI. Leaky can be an imported resource, so a clean
+        // profile without it must exercise the bundled EX Ink instead.
+        auto *brushSearch = carousel->findChild<QLineEdit *>(QStringLiteral("KritaExBrushSearch"));
+        QVERIFY(brushSearch && brushSearch->isVisible());
+        const auto findBrush = [&](const QString &name, Qt::MatchFlag flag) {
+            const auto *model = cards->model();
+            const auto matches = model->match(model->index(0, cards->modelColumn()),
+                                              Qt::DisplayRole, name, 1, flag);
+            return matches.isEmpty() ? QModelIndex() : matches.constFirst();
+        };
+        brushSearch->setFocus();
+        QTest::keyClicks(brushSearch, QStringLiteral("Leaky"));
+        QString brushName = QStringLiteral("Leaky");
+        Qt::MatchFlag match = Qt::MatchContains;
+        if (!findBrush(brushName, match).isValid()) {
+            brushName = QStringLiteral("Krita EX Ink");
+            match = Qt::MatchFixedString;
+            brushSearch->selectAll();
+            QTest::keyClicks(brushSearch, brushName);
+        }
+        QTRY_VERIFY(findBrush(brushName, match).isValid());
+        const QPersistentModelIndex paintingCard(findBrush(brushName, match));
+        const QString expectedName = paintingCard.data(Qt::DisplayRole).toString();
+        cards->scrollTo(paintingCard);
+        QTRY_VERIFY(cards->viewport()->rect().contains(cards->visualRect(paintingCard).center()));
+        QTest::mouseClick(cards->viewport(), Qt::LeftButton, Qt::NoModifier, cards->visualRect(paintingCard).center());
+        QTRY_VERIFY(resources->currentPreset() && resources->currentPreset()->name() == expectedName);
+        const KisPaintOpPresetSP chosenBrush = resources->currentPreset();
+        QVERIFY(chosenBrush != beforeEraser);
+        resources->setSize(27.0);
+        window->activateWindow();
+        shortcutCanvas->setFocus(Qt::OtherFocusReason);
+        QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        traceEraser("searched preset, active eraser");
+        QTRY_VERIFY(resources->currentPreset() == keyboardEraser);
+        QTRY_COMPARE(resources->size(), qreal(43.0));
+        QTest::keyClick(shortcutCanvas, Qt::Key_E);
+        traceEraser("searched preset, restored brush");
+        QTRY_VERIFY(resources->currentPreset() == chosenBrush);
+        QTRY_COMPARE(resources->size(), qreal(27.0));
+        brushSearch->clear();
 #endif
 
         startupCheckpoint("Opening the Themes menu with the canvas active");
