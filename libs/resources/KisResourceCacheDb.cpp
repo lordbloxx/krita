@@ -2495,36 +2495,43 @@ QMap<QString, QVariant> KisResourceCacheDb::metaDataForId(int id, const QString 
 
 bool KisResourceCacheDb::updateMetaDataForId(const QMap<QString, QVariant> map, int id, const QString &tableName)
 {
-    QSqlDatabase::database().transaction();
+    // This can run inside the resource-import transaction. SQLite does not
+    // support nested BEGINs: the old unchecked BEGIN failed, then the metadata
+    // COMMIT ended the caller's batch after its first resource. A savepoint
+    // works both inside a batch and when metadata is edited on its own.
+    const auto execSavepoint = [](const QString &statement) {
+        QSqlQuery query;
+        if (query.exec(statement)) return true;
+        qWarning() << "Could not manage resource metadata savepoint" << query.lastError();
+        return false;
+    };
+    if (!execSavepoint(QStringLiteral("SAVEPOINT krita_resource_metadata"))) return false;
 
-    {
-        QSqlQuery q;
-        if (!q.prepare("DELETE FROM metadata\n"
-                       "WHERE  foreign_id = :id\n"
-                       "AND    table_name = :table\n")) {
-            QSqlDatabase::database().rollback();
-            qWarning() << "Could not prepare delete metadata query" << q.lastError();
+    const auto removePrevious = [id, &tableName] {
+        QSqlQuery query;
+        if (!query.prepare("DELETE FROM metadata\n"
+                           "WHERE foreign_id = :id AND table_name = :table\n")) {
+            qWarning() << "Could not prepare delete metadata query" << query.lastError();
             return false;
         }
 
-        q.bindValue(":id", id);
-        q.bindValue(":table", tableName);
-
-        if (!q.exec()) {
-            QSqlDatabase::database().rollback();
-            qWarning() << "Could not execute delete metadata query" << q.lastError();
-            return false;
-
-        }
+        query.bindValue(":id", id);
+        query.bindValue(":table", tableName);
+        if (query.exec()) return true;
+        qWarning() << "Could not execute delete metadata query" << query.lastError();
+        return false;
+    };
+    if (removePrevious() && addMetaDataForId(map, id, tableName)
+        && execSavepoint(QStringLiteral("RELEASE SAVEPOINT krita_resource_metadata"))) {
+        return true;
     }
 
-    if (addMetaDataForId(map, id, tableName)) {
-        QSqlDatabase::database().commit();
+    // Do not roll back the caller's earlier work. Release a failed operation
+    // only after its changes have been rolled back to the savepoint.
+    if (execSavepoint(QStringLiteral("ROLLBACK TO SAVEPOINT krita_resource_metadata"))) {
+        execSavepoint(QStringLiteral("RELEASE SAVEPOINT krita_resource_metadata"));
     }
-    else {
-        QSqlDatabase::database().rollback();
-    }
-    return true;
+    return false;
 }
 
 bool KisResourceCacheDb::addMetaDataForId(const QMap<QString, QVariant> map, int id, const QString &tableName)
@@ -2535,7 +2542,6 @@ bool KisResourceCacheDb::addMetaDataForId(const QMap<QString, QVariant> map, int
                    "(foreign_id, table_name, key, value)\n"
                    "VALUES\n"
                    "(:id, :table, :key, :value)")) {
-        QSqlDatabase::database().rollback();
         qWarning() << "Could not create insert metadata query" << q.lastError();
         return false;
     }
