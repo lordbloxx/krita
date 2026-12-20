@@ -8,6 +8,16 @@
 #include "KisWelcomePageWidget.h"
 
 #include <QApplication>
+#include <QButtonGroup>
+#include <QColorDialog>
+#include <QGridLayout>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScopedValueRollback>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QDebug>
 #include <QDragEnterEvent>
 #include <QFrame>
@@ -29,6 +39,16 @@
 
 #include <klocalizedstring.h>
 #include "KisMainWindow.h"
+#include "KisDocument.h"
+#include "KisPart.h"
+#include "KoColor.h"
+#include "KoColorSpaceRegistry.h"
+#include "kis_config.h"
+#include "kis_icon_utils.h"
+#include "kis_image.h"
+#include "kis_image_animation_interface.h"
+#include "kis_keyframe_channel.h"
+#include "kis_node.h"
 #include "KisRecentDocumentsModelWrapper.h"
 #include "KisRemoteFileFetcher.h"
 #include "KisViewManager.h"
@@ -47,7 +67,7 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
     {
-        return QSize(158, 105);
+        return QSize(228, 78);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -63,7 +83,7 @@ public:
         painter->setPen(emphatic ? accent : palette.color(QPalette::Mid));
         painter->drawRoundedRect(QRectF(rect), 11, 11);
 
-        const QRect preview = rect.adjusted(7, 7, -7, -26);
+        const QRect preview(rect.left() + 8, rect.top() + 8, 76, rect.height() - 16);
         QPainterPath artwork;
         artwork.addRoundedRect(QRectF(preview), 7, 7);
         painter->save();
@@ -73,11 +93,11 @@ public:
         thumbnail.paint(painter, preview, Qt::AlignCenter);
         painter->restore();
 
-        const QRect caption(rect.left() + 9, preview.bottom() + 3, rect.width() - 18, 19);
+        const QRect caption(preview.right() + 9, rect.top() + 8, rect.right() - preview.right() - 17, rect.height() - 16);
         const QString filename = option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString(),
                                                                 Qt::ElideMiddle, caption.width());
         painter->setPen(palette.color(QPalette::ButtonText));
-        painter->drawText(caption, Qt::AlignHCenter | Qt::AlignVCenter, filename);
+        painter->drawText(caption, Qt::AlignLeft | Qt::AlignVCenter, filename);
         painter->restore();
     }
 };
@@ -138,11 +158,11 @@ QToolButton *createAction(QWidget *parent, const QString &name, const QString &t
     button->setObjectName(name);
     button->setText(text);
     button->setAccessibleName(text);
-    button->setIconSize(QSize(58, 58));
-    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    button->setIconSize(QSize(26, 26));
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     button->setCursor(Qt::PointingHandCursor);
     button->setFocusPolicy(Qt::StrongFocus);
-    button->setMinimumSize(152, 126);
+    button->setMinimumSize(115, 42);
     button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     return button;
 }
@@ -152,34 +172,227 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     : QWidget(parent)
 {
     setAcceptDrops(true);
+    setObjectName(QStringLiteral("KritaEXProjectPicker"));
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(22, 18, 22, 18);
+    layout->setContentsMargins(0, 0, 0, 0);
 
-    // Main window temporarily disables this frame while dispatching a drop.
+    // Keep the existing drop target and open/recent-document integration.
     dropFrameBorder = new QFrame(this);
-    auto *body = new QVBoxLayout(dropFrameBorder);
-    body->setContentsMargins(10, 6, 10, 6);
-    body->setSpacing(14);
+    dropFrameBorder->setFrameShape(QFrame::NoFrame);
+    auto *outer = new QVBoxLayout(dropFrameBorder);
+    outer->setContentsMargins(8, 4, 8, 8);
     layout->addWidget(dropFrameBorder);
 
-    body->addStretch(2);
+    auto *scrollArea = new QScrollArea(dropFrameBorder);
+    scrollArea->setObjectName(QStringLiteral("exProjectScroll"));
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidgetResizable(true);
+    auto *scrollContents = new QWidget(scrollArea);
+    auto *center = new QHBoxLayout(scrollContents);
+    center->setContentsMargins(12, 8, 12, 12);
+    center->addStretch();
+    auto *content = new QWidget(scrollContents);
+    content->setMaximumWidth(980);
+    content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    center->addWidget(content, 10);
+    center->addStretch();
+    scrollArea->setWidget(scrollContents);
+    outer->addWidget(scrollArea);
+
+    auto *body = new QVBoxLayout(content);
+    body->setContentsMargins(8, 6, 8, 6);
+    body->setSpacing(12);
+    body->addStretch(1);
+
+    auto *brandRow = new QHBoxLayout;
+    brandRow->addStretch();
+    auto *brandIcon = new QLabel(content);
+    brandIcon->setPixmap(QApplication::windowIcon().pixmap(58, 58));
+    brandRow->addWidget(brandIcon);
+    auto *brand = new QLabel(QStringLiteral("Krita<span style='color:#f32732'>EX</span>"), content);
+    brand->setObjectName(QStringLiteral("exProjectBrand"));
+    brand->setTextFormat(Qt::RichText);
+    brandRow->addWidget(brand);
+    brandRow->addStretch();
+    body->addLayout(brandRow);
+    auto *heading = new QLabel(i18n("Create New Project"), content);
+    heading->setObjectName(QStringLiteral("exProjectHeading"));
+    heading->setAlignment(Qt::AlignCenter);
+    body->addWidget(heading);
+
+    auto *modeRow = new QHBoxLayout;
+    modeRow->setSpacing(12);
+    auto *modeGroup = new QButtonGroup(content);
+    modeGroup->setExclusive(true);
+    auto *drawingMode = createAction(content, QStringLiteral("exDrawingMode"), i18n("Drawing"));
+    m_animationMode = createAction(content, QStringLiteral("exAnimationMode"), i18n("Animation"));
+    drawingMode->setIcon(KisIconUtils::loadIcon("freehand"));
+    m_animationMode->setIcon(KisIconUtils::loadIcon("render-animation"));
+    drawingMode->setToolTip(i18n("Illustration, painting and still artwork"));
+    m_animationMode->setToolTip(i18n("Frame-by-frame animation"));
+    for (auto *mode : {drawingMode, m_animationMode}) {
+        mode->setCheckable(true);
+        mode->setMinimumHeight(68);
+        mode->setIconSize(QSize(33, 33));
+        mode->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        modeGroup->addButton(mode);
+        modeRow->addWidget(mode, 1);
+    }
+    drawingMode->setChecked(true);
+    body->addLayout(modeRow);
+
+    auto *configuration = new QHBoxLayout;
+    configuration->setSpacing(14);
+    auto *optionsColumn = new QVBoxLayout;
+    auto *optionsTitle = new QLabel(i18n("Project Settings"), content);
+    optionsTitle->setObjectName(QStringLiteral("exProjectSection"));
+    optionsColumn->addWidget(optionsTitle);
+    auto *options = new QFrame(content);
+    options->setObjectName(QStringLiteral("exProjectPanel"));
+    auto *grid = new QGridLayout(options);
+    grid->setContentsMargins(14, 12, 14, 12);
+    grid->setHorizontalSpacing(10);
+    grid->setVerticalSpacing(12);
+    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(4, 1);
+
+    m_projectName = new QLineEdit(i18n("Untitled"), options);
+    m_projectName->setObjectName(QStringLiteral("exProjectName"));
+    m_projectName->setAccessibleName(i18n("Project Name"));
+    m_projectName->setMaxLength(120);
+    auto *nameLabel = new QLabel(i18n("Name"), options);
+    nameLabel->setBuddy(m_projectName);
+    grid->addWidget(nameLabel, 0, 0);
+    grid->addWidget(m_projectName, 0, 1, 1, 4);
+
+    auto createDimension = [options](int value, const QString &name) {
+        auto *field = new QSpinBox(options);
+        field->setRange(1, 30000);
+        field->setValue(value);
+        field->setSuffix(QStringLiteral(" px"));
+        field->setAccelerated(true);
+        field->setAccessibleName(name);
+        return field;
+    };
+    m_projectWidth = createDimension(1920, i18n("Width"));
+    m_projectHeight = createDimension(1080, i18n("Height"));
+    m_projectWidth->setObjectName(QStringLiteral("exProjectWidth"));
+    m_projectHeight->setObjectName(QStringLiteral("exProjectHeight"));
+    auto *widthLabel = new QLabel(i18n("Width"), options);
+    auto *heightLabel = new QLabel(i18n("Height"), options);
+    widthLabel->setBuddy(m_projectWidth);
+    heightLabel->setBuddy(m_projectHeight);
+    auto *swapSize = new QToolButton(options);
+    swapSize->setText(QString::fromUtf8("⇄"));
+    swapSize->setToolTip(i18n("Swap width and height"));
+    swapSize->setAccessibleName(swapSize->toolTip());
+    grid->addWidget(widthLabel, 1, 0);
+    grid->addWidget(m_projectWidth, 1, 1);
+    grid->addWidget(swapSize, 1, 2);
+    grid->addWidget(heightLabel, 1, 3);
+    grid->addWidget(m_projectHeight, 1, 4);
+    connect(swapSize, &QToolButton::clicked, this, [this] {
+        const int width = m_projectWidth->value();
+        m_projectWidth->setValue(m_projectHeight->value());
+        m_projectHeight->setValue(width);
+    });
+
+    m_projectDpi = new QSpinBox(options);
+    m_projectDpi->setObjectName(QStringLiteral("exProjectDpi"));
+    m_projectDpi->setRange(1, 1200);
+    m_projectDpi->setValue(72);
+    m_projectDpi->setSuffix(QStringLiteral(" DPI"));
+    m_projectDpi->setAccessibleName(i18n("Resolution"));
+    auto *dpiLabel = new QLabel(i18n("Resolution"), options);
+    dpiLabel->setBuddy(m_projectDpi);
+    grid->addWidget(dpiLabel, 2, 0);
+    grid->addWidget(m_projectDpi, 2, 1, 1, 2);
+
+    m_backgroundButton = new QToolButton(options);
+    m_backgroundButton->setObjectName(QStringLiteral("exProjectBackground"));
+    m_backgroundButton->setMinimumSize(48, 34);
+    m_backgroundButton->setAccessibleName(i18n("Background Color"));
+    auto *backgroundLabel = new QLabel(i18n("Background"), options);
+    grid->addWidget(backgroundLabel, 3, 0);
+    grid->addWidget(m_backgroundButton, 3, 1, Qt::AlignLeft);
+    updateBackgroundSwatch();
+    connect(m_backgroundButton, &QToolButton::clicked, this, [this] {
+        const QColor selected = QColorDialog::getColor(m_backgroundColor, this, i18n("Background Color"),
+                                                        QColorDialog::ShowAlphaChannel);
+        if (selected.isValid()) {
+            m_backgroundColor = selected;
+            updateBackgroundSwatch();
+        }
+    });
+    optionsColumn->addWidget(options, 1);
+    configuration->addLayout(optionsColumn, 3);
+
+    auto *presetsColumn = new QVBoxLayout;
+    auto *presetsTitle = new QLabel(i18n("Presets"), content);
+    presetsTitle->setObjectName(QStringLiteral("exProjectSection"));
+    presetsColumn->addWidget(presetsTitle);
+    auto *presets = new QFrame(content);
+    presets->setObjectName(QStringLiteral("exProjectPanel"));
+    auto *presetsLayout = new QVBoxLayout(presets);
+    presetsLayout->setContentsMargins(8, 8, 8, 8);
+    presetsLayout->setSpacing(3);
+    struct ProjectPreset { QString text; int width; int height; int dpi; };
+    const ProjectPreset projectPresets[] = {
+        {i18n("Full HD (1920 × 1080)"), 1920, 1080, 72},
+        {i18n("HD (1280 × 720)"), 1280, 720, 72},
+        {i18n("Square (1080 × 1080)"), 1080, 1080, 72},
+        {i18n("Vertical (1080 × 1920)"), 1080, 1920, 72},
+        {i18n("A4 (2480 × 3508)"), 2480, 3508, 300},
+    };
+    auto *presetGroup = new QButtonGroup(presets);
+    presetGroup->setExclusive(true);
+    for (const auto &preset : projectPresets) {
+        auto *button = new QPushButton(preset.text, presets);
+        button->setObjectName(QStringLiteral("exProjectPreset"));
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        presetGroup->addButton(button);
+        presetsLayout->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, preset] {
+            const QSignalBlocker widthBlocker(m_projectWidth);
+            const QSignalBlocker heightBlocker(m_projectHeight);
+            const QSignalBlocker dpiBlocker(m_projectDpi);
+            m_projectWidth->setValue(preset.width);
+            m_projectHeight->setValue(preset.height);
+            m_projectDpi->setValue(preset.dpi);
+        });
+        if (preset.width == 1920 && preset.height == 1080) button->setChecked(true);
+    }
+    auto *custom = new QPushButton(i18n("Custom"), presets);
+    custom->setObjectName(QStringLiteral("exProjectPreset"));
+    custom->setCheckable(true);
+    presetGroup->addButton(custom);
+    presetsLayout->addWidget(custom);
+    connect(custom, &QPushButton::clicked, this, [this] { m_projectWidth->setFocus(); });
+    for (auto *field : {m_projectWidth, m_projectHeight, m_projectDpi}) {
+        connect(field, QOverload<int>::of(&QSpinBox::valueChanged), this, [custom] { custom->setChecked(true); });
+    }
+    presetsColumn->addWidget(presets, 1);
+    configuration->addLayout(presetsColumn, 2);
+    body->addLayout(configuration);
+
     auto *actions = new QHBoxLayout;
-    actions->setSpacing(16);
     actions->addStretch();
-    m_newFile = createAction(this, QStringLiteral("exWelcomeNew"), i18n("New Document"));
-    m_openFile = createAction(this, QStringLiteral("exWelcomeOpen"), i18n("Open Document"));
+    m_newFile = createAction(content, QStringLiteral("exWelcomeNew"), i18n("Create Project"));
+    m_openFile = createAction(content, QStringLiteral("exWelcomeOpen"), i18n("Open File"));
+    m_newFile->setMinimumWidth(230);
+    m_openFile->setMinimumWidth(140);
     actions->addWidget(m_newFile);
     actions->addWidget(m_openFile);
     actions->addStretch();
     body->addLayout(actions);
-    body->addStretch(2);
 
-    m_recentPanel = new QFrame(this);
+    m_recentPanel = new QFrame(content);
     m_recentPanel->setObjectName(QStringLiteral("exWelcomeRecents"));
     auto *recentLayout = new QVBoxLayout(m_recentPanel);
     recentLayout->setContentsMargins(16, 12, 16, 10);
     recentLayout->setSpacing(4);
-    auto *recentTitle = new QLabel(i18n("Recent Documents"), m_recentPanel);
+    auto *recentTitle = new QLabel(i18n("Recent Projects"), m_recentPanel);
     recentTitle->setObjectName(QStringLiteral("exWelcomeRecentsTitle"));
     recentLayout->addWidget(recentTitle);
     m_emptyState = new QLabel(i18n("No recent documents"), m_recentPanel);
@@ -210,7 +423,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     m_recentFiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_recentFiles->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_recentFiles->setUniformItemSizes(true);
-    m_recentFiles->setFixedHeight(111);
+    m_recentFiles->setFixedHeight(84);
     m_recentFiles->setSpacing(3);
     m_recentFiles->setMouseTracking(true);
     m_recentFiles->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -232,7 +445,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
         next->setEnabled(scroll->value() < scroll->maximum());
     };
     auto movePage = [=](int direction) {
-        const int step = qMax(158, m_recentFiles->viewport()->width() - 158);
+        const int step = qMax(228, m_recentFiles->viewport()->width() - 228);
         scroll->setValue(scroll->value() + direction * step);
     };
     connect(previous, &QToolButton::clicked, this, [=] { movePage(-1); });
@@ -259,7 +472,7 @@ void KisWelcomePageWidget::setMainWindow(KisMainWindow *mainWindow)
         return;
     }
     m_mainWindow = mainWindow;
-    connect(m_newFile, &QToolButton::clicked, this, [this] { m_mainWindow->slotFileNew(); });
+    connect(m_newFile, &QToolButton::clicked, this, &KisWelcomePageWidget::createProject);
     connect(m_openFile, &QToolButton::clicked, this, [this] { m_mainWindow->slotFileOpen(); });
 
     auto *manager = mainWindow->viewManager()->actionManager();
@@ -271,7 +484,6 @@ void KisWelcomePageWidget::setMainWindow(KisMainWindow *mainWindow)
             }
         }
     };
-    attachShortcutHint(m_newFile, QStringLiteral("file_new"));
     attachShortcutHint(m_openFile, QStringLiteral("file_open"));
     if (auto *paste = manager->actionByName(QStringLiteral("edit_paste"))) {
         connect(paste, &QAction::triggered, this, &KisWelcomePageWidget::showPasteDialog);
@@ -331,32 +543,102 @@ void KisWelcomePageWidget::showPasteDialog()
     dialog.exec();
 }
 
+void KisWelcomePageWidget::createProject()
+{
+    if (!m_mainWindow) return;
+
+    const int width = m_projectWidth->value();
+    const int height = m_projectHeight->value();
+    if (qint64(width) * height > 80000000LL) {
+        const auto answer = QMessageBox::warning(this, i18n("Large Project"),
+            i18n("This project may use a lot of memory. Create it anyway?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer != QMessageBox::Yes) return;
+    }
+
+    const KoColorSpace *colorSpace = KoColorSpaceRegistry::instance()->rgb8();
+    if (!colorSpace) {
+        QMessageBox::critical(this, i18n("Create Project"), i18n("RGB color space is not available."));
+        return;
+    }
+    QString name = m_projectName->text().trimmed();
+    if (name.isEmpty()) name = i18n("Untitled");
+
+    auto *document = KisPart::instance()->createDocument();
+    if (!document) return;
+    KoColor background(m_backgroundColor, colorSpace);
+    background.setOpacity(static_cast<quint8>(m_backgroundColor.alpha()));
+    if (!document->newImage(name, width, height, colorSpace, background,
+                           KisConfig::RASTER_LAYER, 2, QString(), m_projectDpi->value() / 72.0)) {
+        delete document;
+        QMessageBox::critical(this, i18n("Create Project"), i18n("The project could not be created."));
+        return;
+    }
+
+    if (m_animationMode->isChecked()) {
+        auto image = document->image();
+        auto layer = image->root()->lastChild();
+        if (!layer || !layer->getKeyframeChannel(KisKeyframeChannel::Raster.id(), true)) {
+            delete document;
+            QMessageBox::critical(this, i18n("Create Project"), i18n("The animation layer could not be initialized."));
+            return;
+        }
+        layer->setPinnedToTimeline(true);
+        image->animationInterface()->setFramerate(24);
+        image->animationInterface()->setDocumentRangeStartFrame(0);
+        image->animationInterface()->setDocumentRangeEndFrame(59);
+    }
+    document->setModified(false);
+    KisPart::instance()->addDocument(document);
+    m_mainWindow->addViewAndNotifyLoadingCompleted(document);
+}
+
+void KisWelcomePageWidget::updateBackgroundSwatch()
+{
+    if (!m_backgroundButton) return;
+    if (m_backgroundColor.alpha() == 0) {
+        m_backgroundButton->setText(i18n("Transparent"));
+        m_backgroundButton->setStyleSheet(QStringLiteral("QToolButton { background:#333333; border:1px solid #777777; border-radius:8px; }"));
+    } else {
+        m_backgroundButton->setText(QString());
+        m_backgroundButton->setStyleSheet(QStringLiteral("QToolButton { background: %1; border:1px solid #666666; border-radius:8px; }")
+                                          .arg(m_backgroundColor.name()));
+    }
+    m_backgroundButton->setToolTip(i18n("Background color: %1, opacity: %2%", m_backgroundColor.name(),
+                                        qRound(m_backgroundColor.alphaF() * 100)));
+}
+
 void KisWelcomePageWidget::slotUpdateThemeColors()
 {
-    const auto colors = QApplication::palette();
-    const QColor accent = colors.color(QPalette::Highlight);
-    const QColor button = KisPaintingTweaks::blendColors(QColor(QStringLiteral("#201719")), accent, 0.90);
-    const QColor foreground(QStringLiteral("#fff6f5"));
+    if (m_updatingTheme || !m_newFile || !m_openFile || !m_recentFiles) return;
+    QScopedValueRollback<bool> guard(m_updatingTheme, true);
+    const QColor foreground(QStringLiteral("#f7f7f7"));
     m_newFile->setIcon(actionOutline(true, foreground));
     m_openFile->setIcon(actionOutline(false, foreground));
-    const auto edge = KisPaintingTweaks::blendColors(button, accent, 0.62);
-    const auto warm = KisPaintingTweaks::blendColors(button, accent, 0.48);
-    const QString cards = QStringLiteral(
-        "QToolButton { background: %1; color:%2; border:1px solid %3; border-radius:19px; padding:12px; font-weight:600; } "
-        "QToolButton:hover,QToolButton:focus { border:2px solid %4; padding:11px; }"
-        "QToolButton:pressed { background:%5; }")
-        .arg(button.name(), foreground.name(), edge.name(), accent.name(), warm.name());
-    m_openFile->setStyleSheet(cards);
-    m_newFile->setStyleSheet(cards + QStringLiteral(
-        "QToolButton#exWelcomeNew { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %1,stop:1 %2); border-color:%3; }")
-        .arg(warm.name(), button.name(), accent.name()));
-    m_recentPanel->setStyleSheet(QStringLiteral(
-        "QFrame#exWelcomeRecents { background:%1; border:1px solid %2; border-radius:15px; } "
-        "QLabel#exWelcomeRecentsTitle { border-left:3px solid %3; padding:3px 0 3px 9px; "
-        "color:#fff6f5; font-weight:600; } "
-        "QLabel#exWelcomeEmpty { color:#c7b8b8; } "
-        "QListView { background:transparent; color:#fff6f5; }")
-        .arg(button.name(), edge.name(), accent.name()));
+    setStyleSheet(QStringLiteral(
+        "QWidget#KritaEXProjectPicker { background:#161616; color:#f5f5f5; }"
+        "QScrollArea#exProjectScroll, QScrollArea#exProjectScroll > QWidget > QWidget { background:#161616; border:none; }"
+        "QLabel { color:#eeeeee; }"
+        "QLabel#exProjectBrand { font-size:42px; font-weight:700; }"
+        "QLabel#exProjectHeading { font-size:22px; font-weight:600; }"
+        "QLabel#exProjectSection, QLabel#exWelcomeRecentsTitle { font-size:16px; font-weight:600; }"
+        "QFrame#exProjectPanel { background:#202020; border:1px solid #333333; border-radius:14px; }"
+        "QToolButton#exDrawingMode, QToolButton#exAnimationMode { background:#222222; border:1px solid #393939; border-radius:16px; font-size:16px; font-weight:600; padding:8px 14px; }"
+        "QToolButton#exDrawingMode:checked, QToolButton#exAnimationMode:checked { background:#7d2025; border:2px solid #f32732; }"
+        "QToolButton#exDrawingMode:hover, QToolButton#exDrawingMode:focus, QToolButton#exAnimationMode:hover, QToolButton#exAnimationMode:focus { border:1px solid #f32732; }"
+        "QLineEdit, QSpinBox { background:#292929; color:#ffffff; border:1px solid #3c3c3c; border-radius:8px; padding:6px 8px; }"
+        "QLineEdit:focus, QSpinBox:focus { border-color:#f32732; }"
+        "QPushButton#exProjectPreset { text-align:left; color:#f5f5f5; background:transparent; border:1px solid transparent; border-radius:7px; padding:6px 9px; }"
+        "QPushButton#exProjectPreset:checked { background:#902028; border-color:#ad3039; }"
+        "QPushButton#exProjectPreset:hover, QPushButton#exProjectPreset:focus { border-color:#f32732; }"
+        "QToolButton#exWelcomeNew, QToolButton#exWelcomeOpen { border:1px solid #444444; border-radius:13px; font-size:15px; font-weight:600; padding:7px 12px; }"
+        "QToolButton#exWelcomeNew { background:#a42029; border-color:#a42029; }"
+        "QToolButton#exWelcomeOpen { background:#272727; }"
+        "QToolButton#exWelcomeNew:hover, QToolButton#exWelcomeOpen:hover, QToolButton#exWelcomeNew:focus, QToolButton#exWelcomeOpen:focus { border-color:#ff414c; }"
+        "QFrame#exWelcomeRecents { border-top:1px solid #343434; }"
+        "QLabel#exWelcomeEmpty { color:#b2b2b2; }"
+        "QListView { background:transparent; color:#eeeeee; }"));
+    updateBackgroundSwatch();
     m_recentFiles->viewport()->setAutoFillBackground(false);
     m_recentFiles->viewport()->update();
     update();
@@ -365,46 +647,10 @@ void KisWelcomePageWidget::slotUpdateThemeColors()
 void KisWelcomePageWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    // Widget-local palettes can lag behind the selected application accent.
-    // Use the same active accent here and on the interactive cards.
-    const QColor accent = QApplication::palette().color(QPalette::Highlight);
-    const QColor base(QStringLiteral("#130c0e"));
-    const QRectF area(rect());
-    const qreal w = area.width(), h = area.height();
-
-    QLinearGradient backdrop(area.topLeft(), area.bottomRight());
-    backdrop.setColorAt(0, KisPaintingTweaks::blendColors(base, accent, 0.73));
-    backdrop.setColorAt(0.46, base);
-    backdrop.setColorAt(1, KisPaintingTweaks::blendColors(base, accent, 0.70));
-    painter.fillRect(area, backdrop);
-
-    auto band = [&](bool top) {
-        auto point = [=](qreal x, qreal y) -> QPointF {
-            return top ? QPointF(w * x, h * y) : QPointF(w * (1 - x), h * (1 - y));
-        };
-        QPainterPath path;
-        path.moveTo(point(0, 0));
-        path.lineTo(point(0.68, 0));
-        path.cubicTo(point(0.45, 0.02), point(0.27, 0.31), point(0, 0.35));
-        path.closeSubpath();
-        QColor tint(accent);
-        tint.setAlpha(178);
-        QColor transparent(accent);
-        transparent.setAlpha(0);
-        QLinearGradient sweep(point(0.08, 0.05), point(0.48, 0.3));
-        sweep.setColorAt(0, tint);
-        QColor mid(accent);
-        mid.setAlpha(72);
-        sweep.setColorAt(0.61, mid);
-        sweep.setColorAt(1, transparent);
-        painter.fillPath(path, sweep);
-    };
-    band(true);
-    band(false);
+    painter.fillRect(rect(), QColor(QStringLiteral("#161616")));
     if (m_dropActive) {
-        painter.setPen(QPen(accent, 2, Qt::DashLine));
-        painter.drawRoundedRect(area.adjusted(6, 6, -6, -6), 10, 10);
+        painter.setPen(QPen(QColor(QStringLiteral("#f32732")), 2, Qt::DashLine));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(6, 6, -6, -6), 10, 10);
     }
 }
 

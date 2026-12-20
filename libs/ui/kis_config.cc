@@ -1415,7 +1415,7 @@ void KisConfig::setScrollingCheckers(bool sc) const
 
 QColor KisConfig::canvasBorderColor(bool defaultValue) const
 {
-    QColor color(QColor(128,128,128));
+    QColor color(QColor(190,190,190)); // Neutral offstage area, not the document background.
     return (defaultValue ? color : m_cfg.readEntry("canvasBorderColor", color));
 }
 

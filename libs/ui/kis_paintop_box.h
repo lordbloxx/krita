@@ -201,7 +201,6 @@ private:
     KisPaintOpPresetsEditor*            m_presetsEditor {0};
     KisPaintOpPresetsChooserPopup*      m_presetsChooserPopup {0};
     KisViewManager*                     m_viewManager {0};
-    KisPopupButton*                     m_workspaceWidget {0};
     KisWidgetChooser*                   m_sliderChooser[5];
     QMap<KoID, KisPaintOpConfigWidget*> m_paintopOptionWidgets;
     KisFavoriteResourceManager*         m_favoriteResourceManager {0};

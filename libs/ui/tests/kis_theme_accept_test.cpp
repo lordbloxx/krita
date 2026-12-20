@@ -154,37 +154,66 @@ private Q_SLOTS:
             QVERIFY2(!pixmap.isNull(), "The official KritaEX logo must render real pixels");
             QCOMPARE(qApp->windowIcon().pixmap(size).toImage(), pixmap.toImage());
         }
+        const auto fixedRedTheme = [] {
+            const QColor accent = qApp->palette().color(QPalette::Highlight);
+            const QColor background = qApp->palette().color(QPalette::Window);
+            return accent.red() > accent.green() + 40 && accent.red() > accent.blue() + 40
+                && background.red() < 80 && background.green() < 80 && background.blue() < 80;
+        };
+        QTRY_VERIFY(fixedRedTheme());
+        QVERIFY(!window->actionCollection()->action(QStringLiteral("theme_menu")));
         if (qEnvironmentVariableIsSet("KRITAEX_THEME_VERIFY_RESTART")) {
-            startupCheckpoint("Fresh process: verifying the color applied before restart");
+            startupCheckpoint("Fresh process: old custom accent must be replaced by the fixed red theme");
             KConfigGroup restartGroup(KSharedConfig::openConfig(), "theme");
-            QCOMPARE(restartGroup.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
-            QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), QColor(QStringLiteral("#27a6ed")));
-            // Restore the test profile to its default, not the user's profile.
-            auto *menuAction = window->actionCollection()->action(QStringLiteral("theme_menu"));
-            QVERIFY(menuAction && menuAction->menu() && menuAction->menu()->actions().size() >= 2);
-            menuAction->menu()->actions().at(1)->trigger();
             QTRY_COMPARE(restartGroup.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
             QVERIFY(window->close());
             return;
         }
-        startupCheckpoint("Validating welcome screen and creating a document");
+        startupCheckpoint("Validating the native project picker");
         const auto welcome = window->findChild<KisWelcomePageWidget *>();
         QVERIFY(welcome);
         QTRY_VERIFY(welcome->isVisible());
-        auto *welcomeTheme = window->actionCollection()->action(QStringLiteral("theme_menu"));
-        QVERIFY(welcomeTheme && welcomeTheme->menu() && welcomeTheme->menu()->actions().size() >= 2);
-        welcomeTheme->menu()->actions().at(1)->trigger();
-        QTRY_COMPARE(KConfigGroup(KSharedConfig::openConfig(), "theme").readEntry("Theme", QString()),
-                     QStringLiteral("KritaEX Default"));
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("01-welcome.png")));
-        auto *document = KisPart::instance()->createDocument();
-        QVERIFY(document->newImage(QStringLiteral("Theme regression"), 640, 480,
-                                   KoColorSpaceRegistry::instance()->rgb8(),
-                                   KoColor(QColor(Qt::white), KoColorSpaceRegistry::instance()->rgb8()),
-                                   KisConfig::CANVAS_COLOR, 1, QString(), 96));
-        KisPart::instance()->addDocument(document);
-        KisView *view = window->addViewAndNotifyLoadingCompleted(document);
-        QVERIFY(view);
+        auto *drawingMode = welcome->findChild<QToolButton *>(QStringLiteral("exDrawingMode"));
+        auto *animationMode = welcome->findChild<QToolButton *>(QStringLiteral("exAnimationMode"));
+        auto *create = welcome->findChild<QToolButton *>(QStringLiteral("exWelcomeNew"));
+        auto *name = welcome->findChild<QLineEdit *>(QStringLiteral("exProjectName"));
+        auto *width = welcome->findChild<QSpinBox *>(QStringLiteral("exProjectWidth"));
+        auto *height = welcome->findChild<QSpinBox *>(QStringLiteral("exProjectHeight"));
+        auto *dpi = welcome->findChild<QSpinBox *>(QStringLiteral("exProjectDpi"));
+        QVERIFY(drawingMode && animationMode && create && name && width && height && dpi);
+        QVERIFY(drawingMode->isChecked() && !animationMode->isChecked());
+        QCOMPARE(width->value(), 1920);
+        QCOMPARE(height->value(), 1080);
+        QCOMPARE(dpi->value(), 72);
+        name->setText(QStringLiteral("Animation picker regression"));
+        width->setValue(640);
+        height->setValue(480);
+        QTest::mouseClick(animationMode, Qt::LeftButton);
+        QVERIFY(animationMode->isChecked() && !drawingMode->isChecked());
+        QTest::mouseClick(create, Qt::LeftButton);
+        QTRY_VERIFY(window->activeView());
+        auto *animated = window->activeView()->document();
+        QVERIFY(animated && animated->image()->animationInterface()->hasAnimation());
+        QCOMPARE(animated->image()->animationInterface()->framerate(), 24);
+        QCOMPARE(animated->image()->bounds().size(), QSize(640, 480));
+        auto *projectTimeline = window->findChild<QDockWidget *>(QStringLiteral("TimelineDocker"));
+        QTRY_VERIFY(projectTimeline && projectTimeline->isVisible());
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("10-animation-project-picker.png")));
+        animated->setModified(false);
+        auto *close = window->actionCollection()->action(QStringLiteral("file_close"));
+        QVERIFY(close);
+        close->trigger();
+        QTRY_VERIFY(welcome->isVisible());
+
+        name->setText(QStringLiteral("Drawing picker regression"));
+        QTest::mouseClick(drawingMode, Qt::LeftButton);
+        QTest::mouseClick(create, Qt::LeftButton);
+        QTRY_VERIFY(window->activeView());
+        KisView *view = window->activeView();
+        auto *document = view->document();
+        QVERIFY(document && !document->image()->animationInterface()->hasAnimation());
+        QCOMPARE(document->image()->bounds().size(), QSize(640, 480));
         QTRY_VERIFY(!welcome->isVisible());
         QTRY_COMPARE(window->activeView(), view);
 #ifdef Q_OS_WIN
@@ -476,17 +505,10 @@ private Q_SLOTS:
         }
 #endif
 
-        startupCheckpoint("Opening the Themes menu with the canvas active");
-        auto *themeAction = window->actionCollection()->action(QStringLiteral("theme_menu"));
-        QVERIFY(themeAction && themeAction->menu());
-        const auto actions = themeAction->menu()->actions();
-        QVERIFY(actions.size() >= 2);
-
+        startupCheckpoint("Checking the permanent dark red palette with the canvas active");
+        QVERIFY(!window->actionCollection()->action(QStringLiteral("theme_menu")));
+        QTRY_VERIFY(fixedRedTheme());
         KConfigGroup group(KSharedConfig::openConfig(), "theme");
-        startupCheckpoint("Triggering restore-default action on the active canvas");
-        actions.at(1)->trigger(); // Restore the KritaEX default before the test.
-        QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
-        startupCheckpoint("Default theme persisted; preparing picker");
         const QPalette original = qApp->palette();
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("02-drawing-default.png")));
 
@@ -812,70 +834,20 @@ private Q_SLOTS:
         QCOMPARE(window->activeView(), view);
 #endif
 
-        QSignalSpy themeChanged(window.data(), &KisMainWindow::themeChanged);
-        QVERIFY(themeChanged.isValid());
-        const auto picker = [&window]() {
-            return window ? window->findChild<QColorDialog *>(QStringLiteral("kritaExThemeColorDialog")) : nullptr;
-        };
-        const QColor requested(QStringLiteral("#27a6ed"));
-
-        actions.constFirst()->trigger(); // Same menu action used by the application.
-        startupCheckpoint("Waiting for color picker to open");
-        QTRY_VERIFY(picker() && picker()->isVisible());
-        startupCheckpoint("Picker visible; checking live preview");
-        QPointer<QColorDialog> dialog(picker());
-        dialog->setCurrentColor(requested);
-        QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), requested);
-        QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
-#ifdef Q_OS_WIN
-        traceDrawingLayout("theme preview");
-        QTRY_VERIFY(drawingLayoutIsCompact());
-        QTRY_VERIFY(selectedTabPaintsAccent(requested));
-#endif
-        startupCheckpoint("Canceling preview using Escape");
-        QTest::keyClick(dialog.data(), Qt::Key_Escape);
-        QTRY_VERIFY(dialog.isNull());
-        QTRY_COMPARE(qApp->palette(), original);
-#ifdef Q_OS_WIN
-        QTRY_VERIFY(selectedTabPaintsAccent(original.color(QPalette::Highlight)));
-#endif
-        QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
-
-        actions.constFirst()->trigger();
-        QTRY_VERIFY(picker() && picker()->isVisible());
-        dialog = picker();
-        dialog->setCurrentColor(requested);
-        QTRY_COMPARE(qApp->palette().color(QPalette::Highlight), requested);
-
-        startupCheckpoint("Second picker preview validated; preparing Apply");
-        bool checkedAtFinish = false;
-        connect(dialog.data(), &QDialog::finished, this, [&] {
-            checkedAtFinish = true;
-            QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
-            QCOMPARE(themeChanged.size(), 0);
-        });
-        auto *buttons = dialog->findChild<QDialogButtonBox *>();
-        QVERIFY(buttons && buttons->button(QDialogButtonBox::Ok));
-        QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
-        startupCheckpoint("Apply click returned; checking queued persistence");
-        QVERIFY(checkedAtFinish);
-        QTRY_VERIFY(dialog.isNull());
-        QTRY_VERIFY(themeChanged.size() > 0);
-        QVERIFY(window && window->isVisible());
+        startupCheckpoint("Checking the fixed palette after drawing and animation");
+        QVERIFY(!window->actionCollection()->action(QStringLiteral("theme_menu")));
+        QTRY_VERIFY(fixedRedTheme());
+        QCOMPARE(qApp->palette(), original);
         QCOMPARE(window->activeView(), view);
         QCOMPARE(view->document(), document);
-        QCOMPARE(qApp->palette().color(QPalette::Highlight), requested);
 #ifdef Q_OS_WIN
-        traceDrawingLayout("theme committed");
         QTRY_VERIFY(drawingLayoutIsCompact());
-        QTRY_VERIFY(selectedTabPaintsAccent(requested));
+        QTRY_VERIFY(selectedTabPaintsAccent(original.color(QPalette::Highlight)));
 #endif
-        QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
-
-        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("03-drawing-custom-color.png")));
-        if (!qEnvironmentVariableIsSet("KRITAEX_THEME_PRESERVE_FOR_RESTART")) {
-            actions.at(1)->trigger();
-            QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("03-drawing-fixed-theme.png")));
+        if (qEnvironmentVariableIsSet("KRITAEX_THEME_PRESERVE_FOR_RESTART")) {
+            // Simulate a pre-v0.6 profile. The next process must ignore this setting.
+            group.writeEntry("Theme", QStringLiteral("KritaEX #27a6ed"));
         }
         group.sync();
         document->setModified(false);

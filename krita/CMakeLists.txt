@@ -129,11 +129,11 @@ endif()
 # make a change that applies to all systems, remove any conditions. The version
 # you specify should always be one higher than any version number you see here,
 # no matter what you're doing. Do not re-use versions.
-set(KRITA5_XMLGUI_VERSION 547)
+set(KRITA5_XMLGUI_VERSION 548)
 
 # After updating the version number properly, put the new hash that the CMake
 # error lists as the "actual hash" here.
-set(krita5_xmlgui_hash_expected "a5fb6e38a35f8406467e9aca1acb4676")
+set(krita5_xmlgui_hash_expected "b977c3ded80168591db72d4a9457c402")
 
 # You can stop reading now, the stuff that follows doesn't need to be modified.
 # ==============================================================================

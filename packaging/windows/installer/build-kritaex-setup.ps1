@@ -31,7 +31,7 @@ Copy-Item -LiteralPath $license -Destination $licenseText
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSES') -Destination (Join-Path $stage 'KritaEX-LICENSES') -Recurse
 Copy-Item -LiteralPath $BuildInputs -Destination (Join-Path $stage 'BUILD-INPUTS.txt')
 @(
-    'KritaEX 0.5: unofficial Krita derivative.'
+    'KritaEX 0.6: unofficial Krita derivative.'
     "Exact source and build scripts: $sourceUrl"
     "Source archive: $sourceArchive"
     'See COPYING.txt, KritaEX-LICENSES and the license notices alongside bundled dependencies.'
@@ -57,7 +57,7 @@ if ($bootstrap.ExitCode -ne 0) { throw "Inno Setup compiler installation returne
 $compiler = Join-Path $compilerDir 'ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup command-line compiler missing after installation' }
 Write-Host "Inno Setup compiler: $((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion)"
-$output = Join-Path $OutputDirectory 'KritaEX-v0.5-Setup.exe'
+$output = Join-Path $OutputDirectory 'KritaEX-v0.6-Setup.exe'
 if (!(Test-Path -LiteralPath (Join-Path $compilerDir 'ISPP.dll') -PathType Leaf)) {
     throw 'Inno Setup Preprocessor missing from the pinned compiler installation'
 }
@@ -259,9 +259,20 @@ public static class KritaExSmokeWindow {
                     }
                     if (@($samples | Select-Object -Unique).Count -lt 3) { throw 'Window capture was blank' }
                     $bitmap.Save((Join-Path $OutputDirectory 'installed-first-launch.png'), [Drawing.Imaging.ImageFormat]::Png)
-                    # Sample the procedural upper-left sweep, away from controls and frame.
-                    $firstLaunchAccent = $bitmap.GetPixel([int]($width * 0.10), [int]($height * 0.18))
-                    Add-Content -LiteralPath $firstRunLog -Value "Welcome sweep pixel: $firstLaunchAccent"
+                    # The v0.6 project picker has red controls on a neutral dark background.
+                    # Inspect the middle of the actual captured window instead of the removed sweep.
+                    $redPixels = 0
+                    for ($y = [int]($height * 0.10); $y -lt [int]($height * 0.90); $y += 4) {
+                        for ($x = [int]($width * 0.15); $x -lt [int]($width * 0.85); $x += 4) {
+                            $pixel = $bitmap.GetPixel($x, $y)
+                            if ($pixel.R -gt 115 -and $pixel.R -gt ([Math]::Max($pixel.G, $pixel.B) + 40)) {
+                                $firstLaunchAccent = $pixel
+                                ++$redPixels
+                            }
+                        }
+                    }
+                    if ($redPixels -lt 20) { $firstLaunchAccent = $null }
+                    Add-Content -LiteralPath $firstRunLog -Value "Project picker red samples: $redPixels"
                 } finally { $bitmap.Dispose() }
             } catch {
                 Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
@@ -313,8 +324,8 @@ if ($null -eq $firstLaunchAccent -or $firstLaunchAccent.R -lt ([Math]::Max($firs
     throw "A clean install did not show the KritaEX red welcome theme (sample: $firstLaunchAccent)"
 }
 
-$sourceZip = Join-Path $OutputDirectory 'KritaEX-v0.5-Source.zip'
-git -C $RepositoryRoot archive --format=zip "--output=$sourceZip" '--prefix=KritaEX-v0.5/' $revision
+$sourceZip = Join-Path $OutputDirectory 'KritaEX-v0.6-Source.zip'
+git -C $RepositoryRoot archive --format=zip "--output=$sourceZip" '--prefix=KritaEX-v0.6/' $revision
 foreach ($file in @($output, $sourceZip)) {
     (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash | Set-Content -LiteralPath "$file.sha256"
 }

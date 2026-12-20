@@ -114,14 +114,11 @@ KisWindowLayoutManager * KisWindowLayoutManager::instance()
 KisWindowLayoutManager::KisWindowLayoutManager()
     : d(new Private)
 {
-    d->loadDisplayLayouts();
-
     connect(qobject_cast<KisApplication*>(KisApplication::instance()),
             SIGNAL(focusChanged(QWidget*,QWidget*)),
             this, SLOT(slotFocusChanged(QWidget*,QWidget*)));
 
-    connect(qGuiApp, SIGNAL(screenAdded(QScreen*)), this, SLOT(slotScreensChanged()));
-    connect(qGuiApp, SIGNAL(screenRemoved(QScreen*)), this, SLOT(slotScreensChanged()));
+    // Do not switch application layouts on monitor changes in KritaEX.
 }
 
 KisWindowLayoutManager::~KisWindowLayoutManager() {
@@ -162,8 +159,11 @@ bool KisWindowLayoutManager::primaryWorkspaceFollowsFocus() const
 
 void KisWindowLayoutManager::setPrimaryWorkspaceFollowsFocus(bool enabled, QUuid primaryWindow)
 {
-    d->primaryWorkspaceFollowsFocus = enabled;
-    d->primaryWindow = primaryWindow;
+    // Old sessions may request workspace swapping. Keep the EX layout stable.
+    Q_UNUSED(enabled);
+    Q_UNUSED(primaryWindow);
+    d->primaryWorkspaceFollowsFocus = false;
+    d->primaryWindow = QUuid();
 }
 
 QUuid KisWindowLayoutManager::primaryWindowId() const
@@ -210,27 +210,4 @@ void KisWindowLayoutManager::setLastUsedLayout(KisWindowLayoutResource *layout)
             break;
         }
     }
-}
-
-void KisWindowLayoutManager::slotScreensChanged()
-{
-    QList<QScreen*> screens = QGuiApplication::screens();
-
-    Q_FOREACH(const DisplayLayout *displayLayout, d->displayLayouts) {
-        if (displayLayout->matches(screens)) {
-            KoResourceServer<KisWindowLayoutResource> *windowLayoutServer = KisResourceServerProvider::instance()->windowLayoutServer();
-            KisWindowLayoutResourceSP layout = windowLayoutServer->resource("", "", displayLayout->preferredWindowLayout);
-
-            if (layout) {
-                setLastUsedLayout(layout.data());
-                layout->applyLayout();
-                return;
-            }
-        }
-    }
-
-    Q_FOREACH(QScreen *screen, screens) {
-        connect(screen, SIGNAL(geometryChanged(QRect)), this, SLOT(slotScreensChanged()), Qt::UniqueConnection);
-    }
-
 }

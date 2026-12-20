@@ -8,6 +8,7 @@
 #define KISWELCOMEPAGEWIDGET_H
 
 #include "kritaui_export.h"
+#include <QColor>
 #include <QFrame>
 #include <QWidget>
 
@@ -15,6 +16,9 @@ class QLabel;
 class QListView;
 class QModelIndex;
 class QToolButton;
+class QLineEdit;
+class QSpinBox;
+class QButtonGroup;
 class KisMainWindow;
 
 class KRITAUI_EXPORT KisWelcomePageWidget : public QWidget
@@ -43,14 +47,24 @@ private:
     void updateRecentFiles();
     void showRecentContextMenu(const QPoint &pos);
     void showPasteDialog();
+    void createProject();
+    void updateBackgroundSwatch();
 
     KisMainWindow *m_mainWindow {nullptr};
     QToolButton *m_newFile {nullptr};
     QToolButton *m_openFile {nullptr};
+    QToolButton *m_animationMode {nullptr};
+    QToolButton *m_backgroundButton {nullptr};
+    QLineEdit *m_projectName {nullptr};
+    QSpinBox *m_projectWidth {nullptr};
+    QSpinBox *m_projectHeight {nullptr};
+    QSpinBox *m_projectDpi {nullptr};
+    QColor m_backgroundColor {Qt::white};
     QFrame *m_recentPanel {nullptr};
     QListView *m_recentFiles {nullptr};
     QLabel *m_emptyState {nullptr};
     bool m_dropActive {false};
+    bool m_updatingTheme {false};
 };
 
 #endif

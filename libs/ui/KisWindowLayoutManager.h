@@ -64,7 +64,6 @@ public:
 
 private Q_SLOTS:
     void slotFocusChanged(QWidget*, QWidget*);
-    void slotScreensChanged();
 
 private:
     struct Private;

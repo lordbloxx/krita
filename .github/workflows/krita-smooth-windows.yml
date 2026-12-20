@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: krita-ex-windows-${{ github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_name != 'krita-ex-v0.6' }}
 jobs:
   portable:
     if: github.ref == 'refs/heads/krita-ex-autumn' || github.ref == 'refs/heads/krita-ex-v0.6'
@@ -357,12 +357,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ success() && needs.portable.result == 'success' }}
         with:
-          name: KritaEX-v0.5-Inno-Setup-candidate
+          name: KritaEX-v0.6-Inno-Setup-candidate
           path: |
-            D:/ks/installer/KritaEX-v0.5-Setup.exe
-            D:/ks/installer/KritaEX-v0.5-Setup.exe.sha256
-            D:/ks/installer/KritaEX-v0.5-Source.zip
-            D:/ks/installer/KritaEX-v0.5-Source.zip.sha256
+            D:/ks/installer/KritaEX-v0.6-Setup.exe
+            D:/ks/installer/KritaEX-v0.6-Setup.exe.sha256
+            D:/ks/installer/KritaEX-v0.6-Source.zip
+            D:/ks/installer/KritaEX-v0.6-Source.zip.sha256
             D:/ks/installer/BUILD-INPUTS.txt
           if-no-files-found: error
           compression-level: 0
@@ -398,7 +398,7 @@ jobs:
           path: D:/ks/previous
       - uses: actions/download-artifact@v4
         with:
-          name: KritaEX-v0.5-Inno-Setup-candidate
+          name: KritaEX-v0.6-Inno-Setup-candidate
           path: D:/ks/candidate
       - name: Verify the installer preserves the delivered v0.4 profile
         shell: pwsh
@@ -406,7 +406,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $oldZip = 'D:\ks\previous\Krita-EX-win-x64.zip'
-          $setup = 'D:\ks\candidate\KritaEX-v0.5-Setup.exe'
+          $setup = 'D:\ks\candidate\KritaEX-v0.6-Setup.exe'
           $expected = (Get-Content -LiteralPath "$setup.sha256" -Raw).Trim()
           if ((Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ine '86ffd5f36deabb66a1e252dac24e9f473ee0d73e873d30de1be83ffec16c34b2' -or
               $expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ine $expected) {

@@ -206,7 +206,6 @@ public:
         , dockWidgetMenu(new KActionMenu(i18nc("@action:inmenu", "&Dockers"), parent))
         , windowMenu(new KActionMenu(i18nc("@action:inmenu", "&Window"), parent))
         , documentMenu(new KActionMenu(i18nc("@action:inmenu", "New &View"), parent))
-        , workspaceMenu(new KActionMenu(i18nc("@action:inmenu", "Wor&kspace"), parent))
         , welcomePage(new KisWelcomePageWidget(parent))
         , widgetStack(new QStackedWidget(parent))
         , mdiArea(new QMdiArea(parent))
@@ -297,10 +296,8 @@ public:
     KActionMenu *dockWidgetMenu {nullptr};
     KActionMenu *windowMenu {nullptr};
     KActionMenu *documentMenu {nullptr};
-    KActionMenu *workspaceMenu {nullptr};
     QAction *exDocumentChromeAction {nullptr};
     bool exMainToolbarHiddenForWelcome {false};
-    QByteArray beforeExDrawingWorkspace;
     QByteArray beforeExAnimationWorkspace;
     QAction *exAnimationWorkspace {nullptr};
     bool exDrawingWorkspacePending {false};
@@ -308,7 +305,6 @@ public:
     KisKHelpMenu *helpMenu  {nullptr};
 
     KRecentFilesAction *recentFiles {nullptr};
-    KisResourceModel *workspacemodel {nullptr};
 
     QScopedPointer<KisUndoActionsUpdateManager> undoActionsUpdateManager;
 
@@ -442,10 +438,6 @@ KisMainWindow::KisMainWindow(QUuid uuid)
 
     KAcceleratorManager::setNoAccel(this);
 
-    d->workspacemodel = new KisResourceModel(ResourceType::Workspaces, this);
-    connect(d->workspacemodel, SIGNAL(modelReset()), this, SLOT(updateWindowMenu()));
-    connect(d->workspacemodel, SIGNAL(rowsInserted(QModelIndex,int,int)), this, SLOT(updateWindowMenu()));
-    connect(d->workspacemodel, SIGNAL(rowsRemoved(QModelIndex,int,int)), this, SLOT(updateWindowMenu()));
 
     d->viewManager = new KisViewManager(this, actionCollection());
     KConfigGroup group( KSharedConfig::openConfig(), "theme");
@@ -453,8 +445,9 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", Digikam::ThemeManager::defaultThemeName()), this);
 #endif
     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");
-    d->exDrawingWorkspacePending = !d->windowStateConfig.hasKey("State")
-        && !d->windowStateConfig.hasKey("ko_geometry");
+    // Migrate legacy layouts once, without resetting brushes, shortcuts or documents.
+    d->exDrawingWorkspacePending = !d->windowStateConfig.readEntry("KritaEXUnifiedLayout", false)
+        || (!d->windowStateConfig.hasKey("State") && !d->windowStateConfig.hasKey("ko_geometry"));
 
     setStandardToolBarMenuEnabled(true);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
@@ -603,20 +596,11 @@ KisMainWindow::KisMainWindow(QUuid uuid)
         // these actions do not get tied to the MainWindow.  What does this all do?
         KisKActionCollection *actions = d->viewManager->actionCollection();
         QAction *helpContentsAction = d->helpMenu->action(KisKHelpMenu::menuHelpContents);
-        QAction *whatsThisAction = d->helpMenu->action(KisKHelpMenu::menuWhatsThis);
-        QAction *reportBugAction = d->helpMenu->action(KisKHelpMenu::menuReportBug);
         QAction *switchLanguageAction = d->helpMenu->action(KisKHelpMenu::menuSwitchLanguage);
         QAction *aboutAppAction = d->helpMenu->action(KisKHelpMenu::menuAboutApp);
-        QAction *aboutKdeAction = d->helpMenu->action(KisKHelpMenu::menuAboutKDE);
 
         if (helpContentsAction) {
             actions->addAction(helpContentsAction->objectName(), helpContentsAction);
-        }
-        if (whatsThisAction) {
-            actions->addAction(whatsThisAction->objectName(), whatsThisAction);
-        }
-        if (reportBugAction) {
-            actions->addAction(reportBugAction->objectName(), reportBugAction);
         }
         if (switchLanguageAction) {
             actions->addAction(switchLanguageAction->objectName(), switchLanguageAction);
@@ -624,17 +608,15 @@ KisMainWindow::KisMainWindow(QUuid uuid)
         if (aboutAppAction) {
             actions->addAction(aboutAppAction->objectName(), aboutAppAction);
         }
-        if (aboutKdeAction) {
-            actions->addAction(aboutKdeAction->objectName(), aboutKdeAction);
-        }
 
         connect(d->helpMenu, SIGNAL(showAboutApplication()), SLOT(showAboutApplication()));
     }
 
     // F1 opens the local keyboard shortcuts dialog.
-    QAction *helpAction = actionCollection()->action("help_contents");
-    helpAction->disconnect(SIGNAL(triggered()));
-    connect(helpAction, SIGNAL(triggered()), this, SLOT(showManual()));
+    if (QAction *helpAction = actionCollection()->action("help_contents")) {
+        helpAction->disconnect(SIGNAL(triggered()));
+        connect(helpAction, SIGNAL(triggered()), this, SLOT(showManual()));
+    }
 
 #if 0
     //check for colliding shortcuts
@@ -700,7 +682,8 @@ KisMainWindow::KisMainWindow(QUuid uuid)
 
 
     if (cfg.readEntry("CanvasOnlyActive", false)) {
-        QString currentWorkspace = cfg.readEntry<QString>("CurrentWorkspace", "Default");
+        // Default is retained only for internal recovery from canvas-only mode.
+        const QString currentWorkspace = QStringLiteral("Default");
         KoResourceServer<KisWorkspaceResource> * rserver = KisResourceServerProvider::instance()->workspaceServer();
         KisWorkspaceResourceSP workspace = rserver->resource("", "", currentWorkspace);
         if (workspace) {
@@ -1867,9 +1850,10 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
     }
     else {
         if (d->beforeExAnimationWorkspace.isEmpty()) setAutoSaveSettings(d->windowStateConfig, false);
-        if (d->exDrawingWorkspacePending) {
+        if (d->exDrawingWorkspacePending && applyExDrawingWorkspace()) {
             d->exDrawingWorkspacePending = false;
-            applyExDrawingWorkspace();
+            d->windowStateConfig.writeEntry("KritaEXUnifiedLayout", true);
+            d->windowStateConfig.sync();
         }
         statusBar()->setVisible(KisConfig(true).showStatusBar());
     }
@@ -1928,6 +1912,12 @@ void KisMainWindow::setActiveView(KisView* view)
     slotUpdateReadWriteMode(view->document()->isReadWrite());
 
     KisWindowLayoutManager::instance()->activeDocumentChanged(view->document());
+
+    // A document with animated layers uses the timeline; a still image uses drawing.
+    // The project creator initializes the animation raster channel before opening it.
+    if (d->widgetStack && d->widgetStack->currentIndex() == 1 && view->document()->image()) {
+        setExAnimationWorkspace(view->document()->image()->animationInterface()->hasAnimation());
+    }
 
     Q_EMIT activeViewChanged();
 }
@@ -3084,86 +3074,8 @@ void KisMainWindow::updateWindowMenu()
         }
     }
 
-    menu->addAction(d->workspaceMenu);
-    QMenu *workspaceMenu = d->workspaceMenu->menu();
-    workspaceMenu->clear();
-    if (d->exAnimationWorkspace) workspaceMenu->addAction(d->exAnimationWorkspace);
-    QAction *exWorkspace = workspaceMenu->addAction(i18nc("@action:inmenu", "KritaEX Drawing Workspace"));
-    exWorkspace->setEnabled(d->widgetStack && d->widgetStack->currentIndex() == 1);
-    connect(exWorkspace, &QAction::triggered, this, [this] {
-        if (!d->widgetStack || d->widgetStack->currentIndex() != 1) return;
-        setExAnimationWorkspace(false);
-        const QByteArray before = saveState();
-        if (applyExDrawingWorkspace() && d->beforeExDrawingWorkspace.isEmpty()) {
-            d->beforeExDrawingWorkspace = before;
-        }
-        updateWindowMenu();
-    }, Qt::QueuedConnection);
-    QAction *restoreExWorkspace = workspaceMenu->addAction(i18nc("@action:inmenu", "Restore Layout Before KritaEX Workspace"));
-    restoreExWorkspace->setEnabled(!d->beforeExDrawingWorkspace.isEmpty() && d->widgetStack && d->widgetStack->currentIndex() == 1);
-    connect(restoreExWorkspace, &QAction::triggered, this, [this] {
-        if (d->widgetStack && d->widgetStack->currentIndex() == 1 && !d->beforeExDrawingWorkspace.isEmpty()
-            && restoreWorkspaceState(d->beforeExDrawingWorkspace)) {
-            d->beforeExDrawingWorkspace.clear();
-            updateWindowMenu();
-        }
-    }, Qt::QueuedConnection);
-    workspaceMenu->addSeparator();
-    KisResourceModel resourceModel(ResourceType::Workspaces);
-    KisResourceIterator resourceIterator(&resourceModel);
-    KisMainWindow *m_this = this;
-
-    while (resourceIterator.hasNext()) {
-        KisResourceItemSP resource = resourceIterator.next();
-        QAction *action = workspaceMenu->addAction(resource->name());
-        action->setProperty("md5", QVariant::fromValue<QString>(resource->md5sum()));
-        connect(action, SIGNAL(triggered()), this, SLOT(restoreWorkspace()));
-    }
-    workspaceMenu->addSeparator();
-    connect(workspaceMenu->addAction(i18nc("@action:inmenu", "&Import Workspace...")),
-            &QAction::triggered,
-            this,
-            [&]()
-    {
-        QStringList mimeTypes = KisResourceLoaderRegistry::instance()->mimeTypes(ResourceType::Workspaces);
-
-        KoFileDialog dialog(0, KoFileDialog::OpenFile, "OpenDocument");
-        dialog.setMimeTypeFilters(mimeTypes);
-        dialog.setCaption(i18nc("@title:window", "Choose File to Add"));
-        QString filename = dialog.filename();
-
-        KisResourceUserOperations::importResourceFileWithUserInput(this, "", ResourceType::Workspaces, filename);
-    });
-
-    connect(workspaceMenu->addAction(i18nc("@action:inmenu", "&New Workspace...")),
-            &QAction::triggered,
-            this,
-            [=]() {
-        QString name;
-        name = QInputDialog::getText(this, i18nc("@title:window", "New Workspace..."),
-                                                                i18nc("@label:textbox", "Name:"));
-        if (name.isEmpty()) {
-            return;
-        }
-
-        KisWorkspaceResourceSP workspace(new KisWorkspaceResource(""));
-        workspace->setDockerState(m_this->saveState());
-        workspace->setImage(layoutThumbnail());
-        workspace->setValid(true);
-
-        // this line must happen before we save the workspace to resource folder or other places
-        // because it mostly just triggers palettes to be saved into the workspace
-        d->viewManager->canvasResourceProvider()->notifySavingWorkspace(workspace);
-        workspace->setValid(true);
-
-        workspace->setFilename(name.replace(" ", "_") + workspace->defaultFileExtension());
-        workspace->setName(name);
-
-        KisResourceUserOperations::addResourceWithUserInput(this, workspace);
-    });
-
-    // TODO: What to do about delete?
-    //    workspaceMenu->addAction(i18nc("@action:inmenu", "&Delete Workspace..."));
+    // Keep animation available without exposing the legacy workspace selector.
+    if (d->exAnimationWorkspace) menu->addAction(d->exAnimationWorkspace);
 
     menu->addSeparator();
     menu->addAction(d->close);
@@ -3437,7 +3349,7 @@ void KisMainWindow::createActions()
     d->fullScreenMode = actionManager->createStandardAction(KStandardAction::FullScreen, this, SLOT(viewFullscreen(bool)));
 
     d->exAnimationWorkspace = new QAction(KisIconUtils::loadIcon("render-animation"),
-                                          i18nc("@action:inmenu", "KritaEX Animation Workspace"), this);
+                                          i18nc("@action:inmenu", "Animation"), this);
     d->exAnimationWorkspace->setCheckable(true);
     d->exAnimationWorkspace->setEnabled(false);
     d->exAnimationWorkspace->setToolTip(i18n("Switch between drawing and animation without closing the document."));
@@ -3496,19 +3408,9 @@ void KisMainWindow::createActions()
     d->showDocumentInfo  = actionManager->createAction("file_documentinfo");
     connect(d->showDocumentInfo, SIGNAL(triggered(bool)), this, SLOT(slotDocumentInfo()));
 #ifndef Q_OS_HAIKU
-    d->themeManager->setThemeMenuAction(new KActionMenu(i18nc("@action:inmenu", "&Themes"), this));
-    d->themeManager->registerThemeActions(actionCollection());
+    // No theme actions or previews are registered. The single dark palette
+    // is still propagated to canvas widgets and every open window.
     connect(d->themeManager, SIGNAL(signalThemeChanged()), this, SLOT(slotThemeChanged()), Qt::QueuedConnection);
-    connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, this, [] {
-        // Document views have explicit palettes, so they do not inherit a temporary app palette.
-        const QPalette palette = qApp->palette();
-        const auto windows = guardThemeObjects(QApplication::topLevelWidgets());
-        for (const auto &widget : windows) {
-            if (auto *window = qobject_cast<KisMainWindow *>(widget.data())) {
-                window->applyCanvasThemePalette(palette);
-            }
-        }
-    });
     connect(this, SIGNAL(themeChanged()), d->welcomePage, SLOT(slotUpdateThemeColors()), Qt::UniqueConnection);
 #endif
     d->toggleDockers = actionManager->createAction("view_toggledockers");
@@ -3701,16 +3603,12 @@ void KisMainWindow::installKritaExChrome()
     documentLayout->addWidget(zoom);
     addDocumentAction(d->fullScreenMode);
     auto *drawing = new QAction(KisIconUtils::loadIcon("freehand"),
-                                i18nc("@action:button", "KritaEX Drawing Workspace"), this);
+                                i18nc("@action:button", "Drawing"), this);
     drawing->setObjectName(QStringLiteral("KritaEXDrawingWorkspace"));
     if (drawing->icon().isNull()) drawing->setIcon(style()->standardIcon(QStyle::SP_DesktopIcon));
     connect(drawing, &QAction::triggered, this, [this] {
         if (!d->widgetStack || d->widgetStack->currentIndex() != 1) return;
-        setExAnimationWorkspace(false);
-        const QByteArray before = saveState();
-        if (applyExDrawingWorkspace() && d->beforeExDrawingWorkspace.isEmpty()) {
-            d->beforeExDrawingWorkspace = before;
-        }
+        applyExDrawingWorkspace();
         updateWindowMenu();
     }, Qt::QueuedConnection);
     addDocumentAction(drawing);

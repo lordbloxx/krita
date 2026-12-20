@@ -63,7 +63,6 @@
 #include "widgets/kis_tool_options_popup.h"
 #include "widgets/kis_paintop_presets_editor.h"
 #include "widgets/kis_paintop_presets_chooser_popup.h"
-#include "widgets/kis_workspace_chooser.h"
 #include "widgets/kis_paintop_list_widget.h"
 #include "widgets/KisBrushStrokePreviewCache.h"
 #include "kis_slider_spin_box.h"
@@ -332,17 +331,6 @@ KisPaintopBox::KisPaintopBox(KisViewManager *viewManager, QWidget *parent, const
     m_cmbCompositeOp->setFixedHeight(buttonsize);
     m_cmbCompositeOp->connectBlendmodeActions(m_viewManager->actionManager());
 
-    // Workspace Button
-    m_workspaceWidget = new KisPopupButton(this);
-    m_workspaceWidget->setIcon(KisIconUtils::loadIcon("workspace-chooser"));
-    m_workspaceWidget->setToolTip(i18n("Choose workspace"));
-    m_workspaceWidget->setFixedSize(buttonsize, buttonsize);
-    m_workspaceWidget->setIconSize(QSize(iconsize, iconsize));
-    KisWorkspaceChooser *workspacePopup = new KisWorkspaceChooser(viewManager);
-    m_workspaceWidget->setPopupWidget(workspacePopup);
-    m_workspaceWidget->setAutoRaise(true);
-    m_workspaceWidget->setArrowVisible(false);
-
     m_presetsChooserPopup = new KisPaintOpPresetsChooserPopup();
     m_presetsChooserPopup->setMinimumHeight(550);
     m_presetsChooserPopup->setMinimumWidth(450);
@@ -458,13 +446,6 @@ KisPaintopBox::KisPaintopBox(KisViewManager *viewManager, QWidget *parent, const
     KisActionRegistry::instance()->propertizeAction("mirror_actions", action);
     action->setDefaultWidget(mirrorActions);
     viewManager->actionCollection()->addAction("mirror_actions", action);
-
-    action = new QWidgetAction(this);
-    KisActionRegistry::instance()->propertizeAction(ResourceType::Workspaces, action);
-    viewManager->actionCollection()->addAction(ResourceType::Workspaces, action);
-    action->setDefaultWidget(m_workspaceWidget);
-    connect(action, SIGNAL(triggered()), m_workspaceWidget, SLOT(showPopupWidget()));
-    workspacePopup->addAction(action);
 
     if (!cfg.toolOptionsInDocker()) {
         m_toolOptionsPopup = new KisToolOptionsPopup();
@@ -1646,7 +1627,6 @@ void KisPaintopBox::slotUpdateSelectionIcon()
 
     m_presetSelectorPopupButton->setIcon(KisIconUtils::loadIcon("paintop_settings_01"));
     m_brushEditorPopupButton->setIcon(KisIconUtils::loadIcon("paintop_settings_02"));
-    m_workspaceWidget->setIcon(KisIconUtils::loadIcon("workspace-chooser"));
 
     if (m_disablePressureAction->isChecked()) {
         m_disablePressureAction->setIcon(KisIconUtils::loadIcon("transform_icons_penPressure"));
