@@ -502,8 +502,12 @@ private Q_SLOTS:
 
         const QRect stage = stageImage->bounds();
         const QRect mark(-35, stage.center().y() - 8, 30, 17);
-        const QPoint at = extendedCanvas->coordinatesConverter()->imageToWidget(QPointF(mark.center())).toPoint();
-        QVERIFY2(canvasWidget->rect().contains(at), "Off-stage mark must fit in the visible viewport");
+        // The compact dock and the extended-canvas toggle can relayout the view.
+        // Keep sampling the same image-space mark, not a stale widget coordinate.
+        const auto markInWidget = [&] {
+            return extendedCanvas->coordinatesConverter()->imageToWidget(QPointF(mark.center())).toPoint();
+        };
+        QTRY_VERIFY(canvasWidget->rect().contains(markInWidget()));
 
         auto *gearButton = window->findChild<QToolButton *>(QStringLiteral("KritaEXApplicationMenu"));
         QVERIFY(gearButton && gearButton->menu());
@@ -516,7 +520,7 @@ private Q_SLOTS:
         };
         const auto pixel = [&] {
             const QPixmap frame = canvasWidget->grab();
-            const QPoint physical = (QPointF(at) * frame.devicePixelRatio()).toPoint();
+            const QPoint physical = (QPointF(markInWidget()) * frame.devicePixelRatio()).toPoint();
             const QImage pixels = frame.toImage();
             return pixels.valid(physical) ? pixels.pixelColor(physical) : QColor();
         };
@@ -537,6 +541,7 @@ private Q_SLOTS:
         QVERIFY(extended && extended->isEnabled() && !extended->isChecked());
         QTest::mouseClick(gearMenu, Qt::LeftButton, Qt::NoModifier, gearMenu->actionGeometry(extended).center());
         QTRY_VERIFY(extendedCanvas->extendedCanvasVisible());
+        QTRY_VERIFY(canvasWidget->rect().contains(markInWidget()));
         QTRY_VERIFY(magentaLike(pixel()));
         QCOMPARE(stageImage->bounds(), stage);
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("04-extended-canvas.png")));
