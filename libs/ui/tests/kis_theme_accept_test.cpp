@@ -46,6 +46,8 @@
 #include "KisWelcomePageWidget.h"
 #include "kis_config.h"
 #include "kis_canvas2.h"
+#include "kis_canvas_controller.h"
+#include <KoZoomMode.h>
 #include "kis_image.h"
 #include "kis_image_config.h"
 #include "kis_onion_skin_compositor.h"
@@ -501,6 +503,12 @@ private Q_SLOTS:
         QVERIFY(paint);
 
         const QRect stage = stageImage->bounds();
+        // Fit-page makes the stage wider when the compact dock frees up
+        // height. Use an explicit zoom with room left for the offstage mark
+        // even after Qt finishes resizing following the menu transition.
+        auto *controller = view->canvasController();
+        QVERIFY(controller);
+        controller->setZoom(KoZoomMode::ZOOM_CONSTANT, 0.5);
         const QRect mark(-35, stage.center().y() - 8, 30, 17);
         // The compact dock and the extended-canvas toggle can relayout the view.
         // Keep sampling the same image-space mark, not a stale widget coordinate.
@@ -560,7 +568,7 @@ private Q_SLOTS:
             startupCheckpoint(diagnostic.constData());
             captureNativeWindow(window.data(), QStringLiteral("04-extended-canvas-failure.png"));
         });
-        QTRY_VERIFY(magentaLike(pixel()));
+        QTRY_VERIFY(canvasWidget->rect().contains(markInWidget()) && magentaLike(pixel()));
         drewOffstageMark = true;
         QCOMPARE(stageImage->bounds(), stage);
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("04-extended-canvas.png")));
