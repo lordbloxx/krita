@@ -174,8 +174,8 @@ ThemeManager::ThemeManager(const QString &theme, QObject *parent)
     , d(new ThemeManagerPriv)
 {
     //qDebug() << "Creating theme manager with theme" << theme;
-    d->currentThemeName = theme.isEmpty() ? defaultThemeName() : theme;
-    populateThemeMap();
+    Q_UNUSED(theme);
+    d->currentThemeName = defaultThemeName();
 }
 
 ThemeManager::~ThemeManager()
@@ -195,23 +195,8 @@ QString ThemeManager::currentThemeName() const
 
 void ThemeManager::setCurrentTheme(const QString &name)
 {
-    QString selected = name;
-    if (selected != defaultThemeName() && selected != QStringLiteral("System") && !d->themeMap.contains(selected)) {
-        // Another document window may have saved a scheme since this menu was built.
-        populateThemeMap();
-        if (!d->themeMap.contains(selected)) selected = defaultThemeName();
-        else addSavedThemeAction(selected);
-    }
-
-    d->currentThemeName = selected;
-    if (d->themeMenuActionGroup) {
-        for (QAction *action : d->themeMenuActionGroup->actions()) {
-            if (action->data().toString() == selected) {
-                action->setChecked(true);
-                break;
-            }
-        }
-    }
+    Q_UNUSED(name);
+    d->currentThemeName = defaultThemeName();
     slotChangePalette();
 }
 
@@ -320,32 +305,7 @@ void ThemeManager::registerThemeActions(KisKActionCollection *actionCollection)
 void ThemeManager::populateThemeMenu()
 {
     if (!d->themeMenuAction) return;
-
-    QMenu *menu = d->themeMenuAction->menu();
-    menu->clear();
-    delete d->themeMenuActionGroup;
-
-    d->themeMenuActionGroup = new QActionGroup(d->themeMenuAction);
-    connect(d->themeMenuActionGroup, &QActionGroup::triggered, this, [this](QAction *action) {
-        setCurrentTheme(action->data().toString());
-    });
-
-    QAction *customize = menu->addAction(i18n("Choose Theme Color…"));
-    connect(customize, &QAction::triggered, this, &ThemeManager::customizeColors, Qt::QueuedConnection);
-
-    QAction *reset = new QAction(i18n("Restore KritaEX Default Theme"), d->themeMenuActionGroup);
-    reset->setData(defaultThemeName());
-    reset->setCheckable(true);
-    reset->setChecked(currentThemeName() == defaultThemeName());
-    menu->addAction(reset);
-
-    d->savedThemeMenu = menu->addMenu(i18n("Saved and Classic Themes"));
-    for (const QString &name : d->themeMap.keys()) {
-        if (name != defaultThemeName()) addSavedThemeAction(name);
-    }
-#ifdef Q_OS_MAC
-    addSavedThemeAction(QStringLiteral("System"));
-#endif
+    d->themeMenuAction->menu()->clear();
 }
 
 void ThemeManager::addSavedThemeAction(const QString &name)
@@ -366,6 +326,7 @@ void ThemeManager::addSavedThemeAction(const QString &name)
 
 void ThemeManager::customizeColors()
 {
+    return;
     if (d->colorCommitPending) return;
     if (d->colorDialog) {
         d->colorDialog->raise();

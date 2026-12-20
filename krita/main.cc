@@ -827,11 +827,6 @@ if (!qEnvironmentVariableIsEmpty("KRITA_OPENGL_DEBUG")) {
     app.installEventFilter(KisQtWidgetsTweaker::instance());
     app.setDesktopFileName(QStringLiteral("org.kde.krita"));
 
-    if (!args.noSplash()) {
-        QWidget *splash = new KisSplashScreen(480);
-        app.setSplashScreen(splash);
-    }
-
 #if defined Q_OS_WIN
     KisConfig cfg(false);
     QOperatingSystemVersion osVersion = QOperatingSystemVersion::current();
