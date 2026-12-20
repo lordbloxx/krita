@@ -1219,6 +1219,18 @@ bool KisResourceCacheDb::addResource(KisResourceStorageSP storage, QDateTime tim
 
 bool KisResourceCacheDb::addResources(KisResourceStorageSP storage, QString resourceType)
 {
+    // Group statistics per resource type; never log filenames, paths, or digest values.
+    const QString tracePath = qEnvironmentVariable("KRITAEX_STARTUP_TRACE");
+    const bool trace = !tracePath.isEmpty();
+    QElapsedTimer total;
+    QElapsedTimer phase;
+    qint64 loadNS = 0;
+    qint64 fingerprintNS = 0;
+    qint64 insertNS = 0;
+    qint64 commitNS = 0;
+    int resourcesSeen = 0;
+    int validResources = 0;
+    if (trace) total.start();
     QSqlDatabase::database().transaction();
     QSharedPointer<KisResourceStorage::ResourceIterator> iter = storage->resources(resourceType);
     while (iter->hasNext()) {
@@ -1232,10 +1244,21 @@ bool KisResourceCacheDb::addResources(KisResourceStorageSP storage, QString reso
         while (verIt->hasNext()) {
             verIt->next();
 
+            if (trace) phase.start();
             KoResourceSP resource = verIt->resource();
+            if (trace) {
+                loadNS += phase.nsecsElapsed();
+                ++resourcesSeen;
+            }
             if (resource && resource->valid()) {
                 resource->setVersion(verIt->guessedVersion());
+                if (trace) phase.start();
                 resource->setMD5Sum(storage->resourceMd5(verIt->url()));
+                if (trace) {
+                    fingerprintNS += phase.nsecsElapsed();
+                    phase.start();
+                    ++validResources;
+                }
 
                 if (resourceId < 0) {
                     if (addResource(storage, iter->lastModified(), resource, iter->type())) {
@@ -1248,10 +1271,28 @@ bool KisResourceCacheDb::addResources(KisResourceStorageSP storage, QString reso
                         qWarning() << "Could not add resource version" << resource->filename() << "to the database";
                     }
                 }
+                if (trace) insertNS += phase.nsecsElapsed();
             }
         }
     }
+    if (trace) phase.start();
     QSqlDatabase::database().commit();
+    if (trace) {
+        commitNS = phase.nsecsElapsed();
+        if (resourcesSeen > 0) {
+            QFile log(tracePath);
+            if (log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+                const QString message =
+                    QStringLiteral("%1 Resource import [%2/%3] items=%4 valid=%5 total=%6 ms load=%7 ms digest=%8 ms insert=%9 ms commit=%10 ms\n")
+                        .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs),
+                             KisResourceStorage::storageTypeToUntranslatedString(storage->type()), resourceType)
+                        .arg(resourcesSeen).arg(validResources).arg(total.elapsed())
+                        .arg(loadNS / 1000000).arg(fingerprintNS / 1000000)
+                        .arg(insertNS / 1000000).arg(commitNS / 1000000);
+                log.write(message.toUtf8());
+            }
+        }
+    }
     return true;
 }
 
