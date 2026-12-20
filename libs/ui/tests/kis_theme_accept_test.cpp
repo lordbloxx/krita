@@ -354,10 +354,16 @@ private Q_SLOTS:
         QTest::mouseClick(cards->viewport(), Qt::LeftButton, Qt::NoModifier,
                           cards->visualRect(selected).center());
         QTRY_COMPARE(cards->currentIndex(), QModelIndex(selected));
+        const int expandedHeight = carousel->height();
+        const int cardHeight = cards->height();
         QTest::mouseClick(toggle, Qt::LeftButton);
         QTRY_VERIFY(!cards->isVisible() && toggle->isVisible());
+        // Collapsing must return the card row's space to the document, not
+        // just leave an empty strip at the bottom of the same height.
+        QTRY_VERIFY(carousel->height() <= expandedHeight - cardHeight / 2);
         QTest::mouseClick(toggle, Qt::LeftButton);
         QTRY_VERIFY(cards->isVisible());
+        QTRY_VERIFY(carousel->height() >= expandedHeight - cardHeight / 4);
         QCOMPARE(cards->currentIndex(), QModelIndex(selected));
 
         // Repeat the eraser round trip for a preset picked through the

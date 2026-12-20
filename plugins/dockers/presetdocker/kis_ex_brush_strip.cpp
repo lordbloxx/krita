@@ -464,6 +464,9 @@ void KisExBrushStrip::syncCorrector()
 void KisExBrushStrip::buildStrip()
 {
     auto *container = new QWidget(this);
+    // Fit the visible controls instead of letting the dock reserve unused
+    // vertical space. The hint grows again when brush settings are opened.
+    container->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     auto *layout = new QVBoxLayout(container);
     layout->setSpacing(3);
     auto *brushHeader = new QHBoxLayout;
