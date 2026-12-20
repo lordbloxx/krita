@@ -257,12 +257,54 @@ QWidget *KisExBrushStrip::buildBrushSettings(QWidget *parent)
 {
     auto *panel = new QWidget(parent);
     panel->setObjectName(QStringLiteral("KritaExBrushSettings"));
-    auto *layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(0, 2, 0, 2);
-    layout->setSpacing(4);
-    auto *tools = new QHBoxLayout();
-    layout->addLayout(tools);
+    panel->setAttribute(Qt::WA_StyledBackground);
+    panel->setStyleSheet(QStringLiteral(R"(
+        QWidget#KritaExBrushSettings {
+            background: palette(window);
+            border: 1px solid palette(mid);
+            border-radius: 9px;
+        }
+        QLabel#KritaExBrushSettingsPreset { font-weight: bold; }
+        QToolButton#KritaExBrushEngineSettings {
+            border: 1px solid palette(mid);
+            border-radius: 6px;
+            padding: 4px 7px;
+        }
+        QToolButton#KritaExBrushEngineSettings:hover { border-color: palette(highlight); }
+    )"));
+    auto *layout = new QHBoxLayout(panel);
+    layout->setContentsMargins(11, 8, 11, 8);
+    layout->setSpacing(14);
 
+    auto *controls = new QVBoxLayout();
+    controls->setSpacing(3);
+    layout->addLayout(controls, 2);
+    auto *preset = new QLabel(panel);
+    preset->setObjectName(QStringLiteral("KritaExBrushSettingsPreset"));
+    preset->setTextFormat(Qt::PlainText);
+    preset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    controls->addWidget(preset);
+
+    const auto addAdjustment = [&](KisDoubleSliderSpinBox *compact, const QString &id,
+                                   const QString &prefix, const QString &suffix, double low, double high,
+                                   double step, int decimals) {
+        auto *slider = new KisDoubleSliderSpinBox(panel);
+        slider->setObjectName(id);
+        slider->setAccessibleName(compact->accessibleName());
+        slider->setPrefix(prefix);
+        slider->setSuffix(suffix);
+        slider->setRange(low, high, decimals);
+        slider->setSingleStep(step);
+        slider->setFocusPolicy(Qt::StrongFocus);
+        slider->setBlockUpdateSignalOnDrag(false);
+        controls->addWidget(slider);
+        connect(slider, qOverload<double>(&QDoubleSpinBox::valueChanged), compact, &QDoubleSpinBox::setValue);
+        return slider;
+    };
+    addAdjustment(m_size, QStringLiteral("KritaExBrushSettingsSize"), i18n("Size: "), i18n(" px"),
+                  0.01, KisImageConfig(true).maxBrushSize(), 1.0, 2)->setExponentRatio(3.0);
+    addAdjustment(m_opacity, QStringLiteral("KritaExBrushSettingsOpacity"), i18n("Opacity: "),
+                  i18nc("@label percent unit", "%"), 0.0, 100.0, 5.0, 1);
     m_flow = new KisDoubleSliderSpinBox(panel);
     m_flow->setObjectName(QStringLiteral("KritaExBrushFlow"));
     m_flow->setAccessibleName(i18n("Brush flow"));
@@ -270,39 +312,42 @@ QWidget *KisExBrushStrip::buildBrushSettings(QWidget *parent)
     m_flow->setSuffix(i18nc("@label percent unit", "%"));
     m_flow->setRange(0.0, 100.0, 1);
     m_flow->setSingleStep(5.0);
-    m_flow->setMaximumWidth(150);
-    tools->addWidget(m_flow);
+    controls->addWidget(m_flow);
     connect(m_flow, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double value) {
         auto *resources = brushResources();
         if (resources && resources->currentPreset()) {
             resources->setFlow(value / 100.0);
         }
     });
-
-    tools->addStretch();
-    m_clearPreview = new QToolButton(panel);
-    m_clearPreview->setText(i18n("Clear Test Area"));
-    m_clearPreview->hide();
-    tools->addWidget(m_clearPreview);
-    connect(m_clearPreview, &QToolButton::clicked, this, [this] {
-        if (m_brushPreview) m_brushPreview->fillDefault();
-    });
-
     auto *advanced = new QToolButton(panel);
+    advanced->setObjectName(QStringLiteral("KritaExBrushEngineSettings"));
     advanced->setText(i18n("Engine Settings…"));
     advanced->setToolTip(i18n("Open the current brush engine's settings and supported pressure and texture options."));
-    tools->addWidget(advanced);
+    controls->addWidget(advanced, 0, Qt::AlignLeft);
     connect(advanced, &QToolButton::clicked, this, [this] {
         auto *view = m_canvas ? m_canvas->viewManager() : nullptr;
         auto *box = view ? view->paintOpBox() : nullptr;
         if (box && brushResources()) box->togglePresetEditor();
     });
+    controls->addStretch();
 
+    auto *preview = new QVBoxLayout();
+    preview->setSpacing(4);
+    layout->addLayout(preview, 3);
     m_previewHost = new QWidget(panel);
     auto *previewLayout = new QVBoxLayout(m_previewHost);
     previewLayout->setContentsMargins(0, 0, 0, 0);
     m_previewHost->hide();
-    layout->addWidget(m_previewHost);
+    preview->addWidget(m_previewHost);
+    m_clearPreview = new QToolButton(panel);
+    m_clearPreview->setObjectName(QStringLiteral("KritaExBrushClearTestArea"));
+    m_clearPreview->setText(i18n("Clear Test Area"));
+    m_clearPreview->hide();
+    preview->addWidget(m_clearPreview, 0, Qt::AlignRight);
+    preview->addStretch();
+    connect(m_clearPreview, &QToolButton::clicked, this, [this] {
+        if (m_brushPreview) m_brushPreview->fillDefault();
+    });
     panel->hide();
     connect(m_brushSettingsToggle, &QToolButton::toggled, this, [this](bool expanded) {
         m_brushSettings->setVisible(expanded);
@@ -348,6 +393,24 @@ void KisExBrushStrip::syncBrushControls()
     m_size->setEnabled(hasPreset);
     m_opacity->setEnabled(hasPreset);
     m_flow->setEnabled(hasPreset);
+    const auto syncDetail = [this, hasPreset](const QString &id, qreal value) {
+        if (!m_brushSettings) return;
+        auto *slider = m_brushSettings->findChild<KisDoubleSliderSpinBox *>(id);
+        if (!slider) return;
+        slider->setEnabled(hasPreset);
+        const QSignalBlocker block(slider);
+        if (hasPreset && qIsFinite(value)) slider->setValue(value);
+    };
+    syncDetail(QStringLiteral("KritaExBrushSettingsSize"), hasPreset ? resources->size() : 0);
+    syncDetail(QStringLiteral("KritaExBrushSettingsOpacity"), hasPreset ? resources->opacity() * 100.0 : 0);
+    if (m_brushSettings) {
+        auto *label = m_brushSettings->findChild<QLabel *>(QStringLiteral("KritaExBrushSettingsPreset"));
+        if (label) {
+            const QString title = hasPreset ? resources->currentPreset()->name() : i18n("No brush selected");
+            label->setText(title);
+            label->setToolTip(title);
+        }
+    }
     if (!hasPreset) return;
 
     // Edits from shortcuts, the ordinary toolbar or a new preset must not feed back into the provider.
