@@ -542,7 +542,26 @@ private Q_SLOTS:
         QTest::mouseClick(gearMenu, Qt::LeftButton, Qt::NoModifier, gearMenu->actionGeometry(extended).center());
         QTRY_VERIFY(extendedCanvas->extendedCanvasVisible());
         QTRY_VERIFY(canvasWidget->rect().contains(markInWidget()));
+        bool drewOffstageMark = false;
+        auto logOffstageFailure = qScopeGuard([&] {
+            if (drewOffstageMark) return;
+            KoColor layerColor(paint->colorSpace());
+            paint->pixel(mark.center().x(), mark.center().y(), &layerColor);
+            const KisPaintDeviceSP projection = stageImage->projection();
+            KoColor projectionColor(projection->colorSpace());
+            projection->pixel(mark.center().x(), mark.center().y(), &projectionColor);
+            const QByteArray diagnostic =
+                QStringLiteral("Offstage failure: widget sample %1, painted layer %2, projection %3; mark at (%4,%5), viewport %6x%7, LOD %8, wrapping %9")
+                    .arg(pixel().name(), layerColor.toQColor().name(), projectionColor.toQColor().name())
+                    .arg(markInWidget().x()).arg(markInWidget().y())
+                    .arg(canvasWidget->width()).arg(canvasWidget->height())
+                    .arg(stageImage->currentLevelOfDetail()).arg(stageImage->wrapAroundModePermitted())
+                    .toUtf8();
+            startupCheckpoint(diagnostic.constData());
+            captureNativeWindow(window.data(), QStringLiteral("04-extended-canvas-failure.png"));
+        });
         QTRY_VERIFY(magentaLike(pixel()));
+        drewOffstageMark = true;
         QCOMPARE(stageImage->bounds(), stage);
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("04-extended-canvas.png")));
 

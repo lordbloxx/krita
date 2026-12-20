@@ -1404,17 +1404,34 @@ void KisCanvas2::paintExtendedCanvas(QPainter &painter)
         const int perSide = qMax(1, tileCount / qMax(1, visible.rectCount()));
         for (const QRect &side : visible) {
             if (planned.size() >= tileCount) break;
+            if (side.isEmpty()) continue;
+            const qint64 columns = (qint64(side.width()) + tileSize - 1) / tileSize;
+            const qint64 rows = (qint64(side.height()) + tileSize - 1) / tileSize;
+            // Start next to the stage (or the nearest visible point when the
+            // stage is off screen). Starting at the viewport's upper-left
+            // corner could spend the whole budget far from the drawing.
+            const QPoint center = stage.center();
+            const qint64 column = (qint64(qBound(side.left(), center.x(), side.right())) - side.left()) / tileSize;
+            const qint64 row = (qint64(qBound(side.top(), center.y(), side.bottom())) - side.top()) / tileSize;
             int used = 0;
-            for (qint64 y = side.top(); y <= side.bottom() && used < perSide; y += tileSize) {
-                for (qint64 x = side.left(); x <= side.right() && used < perSide; x += tileSize) {
-                    const QRect rect(int(x), int(y),
-                                     int(qMin<qint64>(tileSize, qint64(side.right()) - x + 1)),
-                                     int(qMin<qint64>(tileSize, qint64(side.bottom()) - y + 1)));
-                    const auto end = m_d->extendedTiles.cend();
-                    const auto cached = std::find_if(m_d->extendedTiles.cbegin(), end,
-                                                    [&](const auto &tile) { return tile.rect == rect; });
-                    planned.append(cached != end ? *cached : KisCanvas2Private::ExtendedTile{rect, QImage(), true});
-                    ++used;
+            for (int radius = 0; used < perSide && radius < perSide && used < columns * rows; ++radius) {
+                for (int dy = -radius; dy <= radius && used < perSide; ++dy) {
+                    for (int dx = -radius; dx <= radius && used < perSide; ++dx) {
+                        if (qMax(qAbs(dx), qAbs(dy)) != radius) continue;
+                        if (column + dx < 0 || column + dx >= columns ||
+                            row + dy < 0 || row + dy >= rows) continue;
+
+                        const qint64 x = qint64(side.left()) + (column + dx) * tileSize;
+                        const qint64 y = qint64(side.top()) + (row + dy) * tileSize;
+                        const QRect rect(int(x), int(y),
+                                         int(qMin<qint64>(tileSize, qint64(side.right()) - x + 1)),
+                                         int(qMin<qint64>(tileSize, qint64(side.bottom()) - y + 1)));
+                        const auto end = m_d->extendedTiles.cend();
+                        const auto cached = std::find_if(m_d->extendedTiles.cbegin(), end,
+                                                        [&](const auto &tile) { return tile.rect == rect; });
+                        planned.append(cached != end ? *cached : KisCanvas2Private::ExtendedTile{rect, QImage(), true});
+                        ++used;
+                    }
                 }
             }
         }
