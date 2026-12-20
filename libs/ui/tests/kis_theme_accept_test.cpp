@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QColorDialog>
+#include <QContextMenuEvent>
 #include <QFile>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -45,6 +46,8 @@
 #include "kis_image_animation_interface.h"
 #include "kis_node.h"
 #include "kis_paint_device.h"
+#include "kis_raster_keyframe_channel.h"
+#include "kis_undo_adapter.h"
 #include "KisViewManager.h"
 #include "kis_canvas_resource_provider.h"
 #include "kis_paintop_preset.h"
@@ -541,6 +544,84 @@ private Q_SLOTS:
         QTest::mouseClick(addFrame, Qt::LeftButton);
         QTRY_VERIFY(frames->model()->index(3, 0).data(Qt::UserRole).toBool());
         QTRY_VERIFY(!addFrame->isEnabled());
+        startupCheckpoint("Exercising frame-card duplicate, lock and delete actions");
+        stageImage->waitForDone();
+        auto *channel = paint->keyframeChannel();
+        QVERIFY(channel && channel->keyframeAt(3));
+        const QRect sample(stage.center() - QPoint(24, 24), QSize(48, 48));
+        const KoColor sampleColor(QColor(Qt::magenta), paint->colorSpace());
+        paint->fill(sample, sampleColor);
+        node->setDirty(sample);
+        stageImage->waitForDone();
+        const auto frameContainsSample = [&](int time) {
+            const auto key = channel->keyframeAt<KisRasterKeyframe>(time);
+            if (!key) return false;
+            KisPaintDeviceSP contents(new KisPaintDevice(paint->colorSpace()));
+            key->writeFrameToDevice(contents);
+            QColor value;
+            contents->pixel(sample.center().x(), sample.center().y(), &value);
+            return magentaLike(value) && value.alpha() == 255;
+        };
+        QVERIFY(frameContainsSample(3));
+
+        const auto frameMenu = []() {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            return menu && menu->objectName() == QStringLiteral("KritaEXFrameCardMenu") ? menu : nullptr;
+        };
+        const auto showFrameMenu = [&](int row) {
+            const QModelIndex card = frames->model()->index(row, 0);
+            if (card.data(Qt::DisplayRole).toInt() != row || !card.isValid()) return false;
+            frames->scrollTo(card);
+            const QPoint local = frames->visualRect(card).center();
+            if (!frames->viewport()->rect().contains(local)) return false;
+            QContextMenuEvent event(QContextMenuEvent::Mouse, local, frames->viewport()->mapToGlobal(local));
+            QApplication::sendEvent(frames->viewport(), &event);
+            return true;
+        };
+        const auto duplicateAction = [](QMenu *menu) {
+            return menu->findChild<QAction *>(QStringLiteral("KritaEXFrameDuplicateHeld"));
+        };
+        const auto removeAction = [](QMenu *menu) {
+            return menu->findChild<QAction *>(QStringLiteral("KritaEXFrameDelete"));
+        };
+
+        QVERIFY(showFrameMenu(4));
+        QTRY_VERIFY(frameMenu());
+        QVERIFY(duplicateAction(frameMenu()) && duplicateAction(frameMenu())->isEnabled());
+        QVERIFY(removeAction(frameMenu()) && !removeAction(frameMenu())->isEnabled());
+        QTest::mouseClick(frameMenu(), Qt::LeftButton, Qt::NoModifier,
+                          frameMenu()->actionGeometry(duplicateAction(frameMenu())).center());
+        QTRY_VERIFY(!frameMenu());
+        QTRY_VERIFY(frames->model()->index(4, 0).data(Qt::UserRole).toBool());
+        stageImage->waitForDone();
+        QVERIFY(frameContainsSample(4));
+        QVERIFY(frameContainsSample(3));
+        QVERIFY(channel->keyframeAt(3) != channel->keyframeAt(4));
+
+        node->setUserLocked(true);
+        QVERIFY(showFrameMenu(4));
+        QTRY_VERIFY(frameMenu());
+        QVERIFY(removeAction(frameMenu()) && !removeAction(frameMenu())->isEnabled());
+        QTest::keyClick(frameMenu(), Qt::Key_Escape);
+        QTRY_VERIFY(!frameMenu());
+        node->setUserLocked(false);
+
+        QVERIFY(showFrameMenu(4));
+        QTRY_VERIFY(frameMenu());
+        QVERIFY(duplicateAction(frameMenu()) && !duplicateAction(frameMenu())->isEnabled());
+        QVERIFY(removeAction(frameMenu()) && removeAction(frameMenu())->isEnabled());
+        QTest::mouseClick(frameMenu(), Qt::LeftButton, Qt::NoModifier,
+                          frameMenu()->actionGeometry(removeAction(frameMenu())).center());
+        QTRY_VERIFY(!frameMenu());
+        QTRY_VERIFY(!frames->model()->index(4, 0).data(Qt::UserRole).toBool());
+        stageImage->waitForDone();
+        QVERIFY(!channel->keyframeAt(4));
+        QVERIFY(frameContainsSample(3));
+        stageImage->undoAdapter()->undoLastCommand();
+        QTRY_VERIFY(frames->model()->index(4, 0).data(Qt::UserRole).toBool());
+        stageImage->waitForDone();
+        QVERIFY(frameContainsSample(4));
+        startupCheckpoint("Frame-card duplicate preserved pixels; delete, undo and layer lock passed");
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("05-animation-frame-strip.png")));
         QTest::mouseClick(modes, Qt::LeftButton, Qt::NoModifier, modes->tabRect(0).center());
         QTRY_VERIFY(!frames->isVisible());
