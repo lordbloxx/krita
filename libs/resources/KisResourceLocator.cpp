@@ -17,6 +17,9 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QBuffer>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QFile>
 
 #include <kconfig.h>
 #include <kconfiggroup.h>
@@ -45,6 +48,40 @@
 #include "ResourceDebug.h"
 
 namespace {
+// Enabled only by the existing startup trace switch. Record categories and
+// durations, never resource filenames or profile paths.
+class ResourceStartupTrace
+{
+public:
+    void mark(const QString &phase)
+    {
+        if (m_path.isEmpty()) return;
+        const auto elapsed = m_timer.isValid() ? m_timer.restart() : 0;
+        if (!m_timer.isValid()) m_timer.start();
+        QFile log(m_path);
+        if (!log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) return;
+        const QString suffix = m_previous.isEmpty()
+            ? QString()
+            : QStringLiteral(" (after %1 ms: %2)").arg(elapsed).arg(m_previous);
+        log.write((QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+                   + QStringLiteral(" Resources: ") + phase + suffix + QLatin1Char('\n')).toUtf8());
+        m_previous = phase;
+    }
+
+    void storage(const QString &operation, const KisResourceStorageSP &entry, int index)
+    {
+        if (m_path.isEmpty()) return;
+        mark(QStringLiteral("%1 #%2 [%3]")
+                 .arg(operation).arg(index)
+                 .arg(KisResourceStorage::storageTypeToUntranslatedString(entry->type())));
+    }
+
+private:
+    const QString m_path = qEnvironmentVariable("KRITAEX_STARTUP_TRACE");
+    QElapsedTimer m_timer;
+    QString m_previous;
+};
+
 const QStringList exCuratedBrushResources = {
     QStringLiteral("Krita_EX_Essentials.tag"),
     QStringLiteral("Krita_EX_Ink.kpp"),
@@ -125,6 +162,8 @@ KisResourceLocator::~KisResourceLocator()
 
 KisResourceLocator::LocatorError KisResourceLocator::initialize(const QString &installationResourcesLocation)
 {
+    ResourceStartupTrace startup;
+    startup.mark(QStringLiteral("resolve writable profile"));
     InitializationStatus initializationStatus = InitializationStatus::Unknown;
 
     d->resourceLocation = KoResourcePaths::getAppDataLocation();
@@ -165,6 +204,7 @@ KisResourceLocator::LocatorError KisResourceLocator::initialize(const QString &i
     }
 
     if (initializationStatus != InitializationStatus::Initialized) {
+        startup.mark(QStringLiteral("copy first-run or updated built-in resources"));
         KisResourceLocator::LocatorError res = firstTimeInstallation(initializationStatus, installationResourcesLocation);
         if (res != LocatorError::Ok) {
             return res;
@@ -172,13 +212,16 @@ KisResourceLocator::LocatorError KisResourceLocator::initialize(const QString &i
         initializationStatus = InitializationStatus::Initialized;
     }
 
+    startup.mark(QStringLiteral("install optional brush resources"));
     installExCuratedBrushResources(installationResourcesLocation, d->resourceLocation);
 
-
+    startup.mark(QStringLiteral("synchronize resource database"));
     if (!synchronizeDb()) {
+        startup.mark(QStringLiteral("resource synchronization failed"));
         return LocatorError::CannotSynchronizeDb;
     }
 
+    startup.mark(QStringLiteral("locator ready"));
     return LocatorError::Ok;
 }
 
@@ -1295,6 +1338,8 @@ QString KisResourceLocator::makeStorageLocationAbsolute(QString storageLocation)
 
 bool KisResourceLocator::synchronizeDb()
 {
+    ResourceStartupTrace startup;
+    startup.mark(QStringLiteral("register resource types"));
     Q_EMIT progressMessage(i18n("Synchronizing the resources."));
 
     d->errorMessages.clear();
@@ -1305,8 +1350,11 @@ bool KisResourceLocator::synchronizeDb()
     }
 
 
+    startup.mark(QStringLiteral("discover resource storages"));
     findStorages();
+    int index = 0;
     Q_FOREACH(const KisResourceStorageSP storage, d->storages) {
+        startup.storage(QStringLiteral("synchronize storage"), storage, ++index);
         if (!KisResourceCacheDb::synchronizeStorage(storage)) {
             d->errorMessages.append(i18n("Could not synchronize %1 with the database", storage->location()));
         } else {
@@ -1314,12 +1362,15 @@ bool KisResourceLocator::synchronizeDb()
         }
     }
 
+    index = 0;
     Q_FOREACH(const KisResourceStorageSP storage, d->storages) {
+        startup.storage(QStringLiteral("index storage tags"), storage, ++index);
         if (!KisResourceCacheDb::addStorageTags(storage)) {
             d->errorMessages.append(i18n("Could not synchronize %1 with the database", storage->location()));
         }
     }
 
+    startup.mark(QStringLiteral("prune obsolete storage metadata"));
     Q_EMIT storagesBulkSynchronizationFinished();
 
     /**
@@ -1355,10 +1406,12 @@ bool KisResourceLocator::synchronizeDb()
     }
 
 
+    startup.mark(QStringLiteral("run resource fixups"));
     d->errorMessages <<
         KisResourceLoaderRegistry::instance()->executeAllFixups();
 
     d->resourceCache.clear();
+    startup.mark(QStringLiteral("database synchronization finished"));
     return d->errorMessages.isEmpty();
 }
 
