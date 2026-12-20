@@ -1,7 +1,7 @@
 name: KritaEX Windows x64
 on:
   push:
-    branches: [krita-ex-autumn]
+    branches: [krita-ex-autumn, krita-ex-v0.6]
   workflow_dispatch:
 permissions:
   contents: read
