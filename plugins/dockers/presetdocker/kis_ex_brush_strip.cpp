@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -41,6 +42,51 @@
 #include <tool/kis_smoothing_options.h>
 
 namespace {
+
+class BrushCategoryTabs final : public QTabBar
+{
+public:
+    explicit BrushCategoryTabs(QWidget *parent)
+        : QTabBar(parent)
+    {
+        setObjectName(QStringLiteral("KritaExBrushTabs"));
+        refreshTheme();
+    }
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        QTabBar::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange) {
+            refreshTheme();
+        }
+    }
+
+private:
+    void refreshTheme()
+    {
+        // QSS subcontrols otherwise cache palette() brushes from their first
+        // polish. A new stylesheet invalidates that cache on preview/Apply.
+        const auto colors = qApp->palette();
+        const QColor ink = colors.color(QPalette::WindowText);
+        const QColor surface = colors.color(QPalette::Base);
+        const QColor edge = colors.color(QPalette::Mid);
+        const QColor activeInk = colors.color(QPalette::HighlightedText);
+        const QColor active = colors.color(QPalette::Highlight);
+        const auto sheet = QStringLiteral(R"(
+            QTabBar#KritaExBrushTabs::tab {
+                color: %1; background-color: %2;
+                border: 1px solid %3; border-radius: 7px;
+                padding: 4px 8px; margin-right: 3px;
+            }
+            QTabBar#KritaExBrushTabs::tab:selected {
+                color: %4; background-color: %5; border-color: %5;
+            }
+            QTabBar#KritaExBrushTabs::tab:disabled { color: %3; }
+        )").arg(ink.name(), surface.name(), edge.name(), activeInk.name(), active.name());
+        if (styleSheet() != sheet) setStyleSheet(sheet);
+    }
+};
 
 class StripView final : public QListView
 {
@@ -399,22 +445,9 @@ void KisExBrushStrip::buildStrip()
     });
 
     auto *controls = new QHBoxLayout;
-    auto *tabs = new QTabBar(carriage);
-    tabs->setObjectName(QStringLiteral("KritaExBrushTabs"));
+    auto *tabs = new BrushCategoryTabs(carriage);
     tabs->setExpanding(false);
     tabs->setUsesScrollButtons(true);
-    tabs->setStyleSheet(QStringLiteral(R"(
-        QTabBar#KritaExBrushTabs::tab {
-            color: palette(window-text); background: palette(base);
-            border: 1px solid palette(mid); border-radius: 7px;
-            padding: 4px 8px; margin-right: 3px;
-        }
-        QTabBar#KritaExBrushTabs::tab:selected {
-            color: palette(highlighted-text); background: palette(highlight);
-            border-color: palette(highlight);
-        }
-        QTabBar#KritaExBrushTabs::tab:disabled { color: palette(mid); }
-    )"));
     tabs->setAccessibleName(i18n("Brush categories"));
     const auto tab = [tabs](const QString &title, const QString &url) {
         tabs->setTabData(tabs->addTab(title), url);
