@@ -7,8 +7,10 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QItemSelectionModel>
+#include <QAction>
 #include <QLabel>
 #include <QListView>
+#include <QMenu>
 #include <QPainter>
 #include <QPixmap>
 #include <QScrollBar>
@@ -186,6 +188,40 @@ KisEXAnimationFilmstrip::KisEXAnimationFilmstrip(KisAnimTimelineFramesModel *sou
     m_view->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_view->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex card = m_view->indexAt(pos);
+        if (!card.isValid() || m_playing) return;
+        const int frame = card.data(Qt::DisplayRole).toInt();
+        const QPersistentModelIndex cell(m_model->cell(frame));
+        const auto node = cell.isValid() ? m_model->source->nodeAt(cell) : KisNodeSP();
+        if (!node || !KisAnimUtils::supportsContentFrames(node)) return;
+        const auto canEdit = [this, cell, node] {
+            return !m_playing && cell.isValid() && m_model->source->nodeAt(cell) == node
+                && cell.data(KisTimeBasedItemModel::FrameEditableRole).toBool();
+        };
+
+        auto *menu = new QMenu(m_view);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setObjectName(QStringLiteral("KritaEXFrameCardMenu"));
+        auto *duplicate = menu->addAction(i18nc("@action:inmenu", "Duplicate Held Drawing Here"));
+        duplicate->setObjectName(QStringLiteral("KritaEXFrameDuplicateHeld"));
+        duplicate->setEnabled(canEdit() && !cell.data(KisTimeBasedItemModel::FrameExistsRole).toBool());
+        connect(duplicate, &QAction::triggered, this, [this, cell, canEdit] {
+            if (canEdit() && !cell.data(KisTimeBasedItemModel::FrameExistsRole).toBool()) {
+                m_model->source->copyFrame(cell);
+            }
+        });
+        auto *remove = menu->addAction(i18nc("@action:inmenu", "Delete Keyframe"));
+        remove->setObjectName(QStringLiteral("KritaEXFrameDelete"));
+        remove->setEnabled(canEdit() && frame > 0 && cell.data(KisTimeBasedItemModel::FrameExistsRole).toBool());
+        connect(remove, &QAction::triggered, this, [this, cell, frame, canEdit] {
+            if (canEdit() && frame > 0 && cell.data(KisTimeBasedItemModel::FrameExistsRole).toBool()) {
+                m_model->source->removeFrames({cell});
+            }
+        });
+        menu->popup(m_view->viewport()->mapToGlobal(pos));
+    });
     // Fit a single horizontal row with a native scrollbar at any DPI.
     m_view->setMinimumHeight(cardSize.height() + style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 4);
     m_view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
