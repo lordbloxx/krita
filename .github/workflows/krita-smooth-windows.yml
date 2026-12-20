@@ -374,3 +374,50 @@ jobs:
             D:/ks/installer/uninstall.log
             D:/ks/installer/installed-version*.log
             D:/ks/installer/installed-first-launch.png
+  upgrade-profile:
+    # A second clean VM keeps the upgrade fixture out of clean-start timings.
+    needs: installer
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50130069726
+          name: Krita-EX-win-x64
+          path: D:/ks/previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: KritaEX-v0.5-Inno-Setup-candidate
+          path: D:/ks/candidate
+      - name: Verify the installer preserves the delivered v0.4 profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $oldZip = 'D:\ks\previous\Krita-EX-win-x64.zip'
+          $setup = 'D:\ks\candidate\KritaEX-v0.5-Setup.exe'
+          $expected = (Get-Content -LiteralPath "$setup.sha256" -Raw).Trim()
+          if ((Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ine '86ffd5f36deabb66a1e252dac24e9f473ee0d73e873d30de1be83ffec16c34b2' -or
+              $expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ine $expected) {
+            throw 'Upgrade fixture payload hash mismatch'
+          }
+          7z x $oldZip -oD:\ks\baseline -y
+          & "$env:GITHUB_WORKSPACE\packaging\windows\installer\test-kritaex-upgrade.ps1" `
+            -PreviousRoot 'D:\ks\baseline\krita-x64-5.4.0-prealpha-faf386c36ea7' `
+            -Setup $setup -OutputDirectory D:\ks\upgrade
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-upgrade-diagnostics
+          path: D:/ks/upgrade/upgrade-setup.log
+          if-no-files-found: ignore
