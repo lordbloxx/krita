@@ -114,7 +114,6 @@ try {
 }
 # A version query exits before creating the main window. Exercise first launch
 # through the installed launcher with a separate profile and no test arguments.
-$firstRunLog = Join-Path $OutputDirectory 'installed-version-first-launch.log'
 $application = Join-Path $installDir 'bin\krita.exe'
 $firstRunProfile = Join-Path $OutputDirectory 'first-launch-profile'
 $savedEnv = @{}
@@ -182,93 +181,110 @@ public static class KritaExSmokeWindow {
     [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
 }
 '@
-    $env:KRITAEX_STARTUP_TRACE = Join-Path $OutputDirectory 'installed-version-startup-phases.log'
-    $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    $gui = $null
-    $workspace = $null
-    $lastWindows = ''
-    do {
-        $candidates = @(Get-SmokeGuiProcess)
-        foreach ($candidate in $candidates) {
-            # Windows may report the splash as Process.MainWindowHandle. Check
-            # the actual visible windows owned by the installed application.
-            $windows = @([KritaExSmokeWindow]::ForProcess([uint32]$candidate.Id))
-            $description = ($windows | Format-Table Handle,Title,ClassName,Width,Height,Resizable,Enabled -AutoSize | Out-String).Trim()
-            if ($description -ne $lastWindows) {
-                "After $($timer.ElapsedMilliseconds) ms, PID $($candidate.Id):", $description |
-                    Add-Content -LiteralPath $firstRunLog -Encoding utf8
-                $lastWindows = $description
-            }
-            $workspace = $windows | Where-Object {
-                $_.Title -match 'Krita\s*EX' -and $_.Enabled -and $_.Resizable -and $_.Width -ge 320 -and $_.Height -ge 240
-            } | Sort-Object { $_.Width * $_.Height } -Descending | Select-Object -First 1
-            if ($workspace -and $candidate.Responding) {
-                $gui = $candidate
-                break
-            }
-        }
-        if (!$gui) { Start-Sleep -Milliseconds 300 }
-    } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 150)
-    if (!$gui) {
-        $candidates | Format-List Id,MainWindowHandle,MainWindowTitle,Responding | Out-File $firstRunLog -Append
-        throw 'First launch did not show a responsive KritaEX workspace'
-    }
-    $windowHandle = $workspace.Handle
-    "Window: $($workspace.Title); startup: $($timer.ElapsedMilliseconds) ms" |
-        Add-Content -LiteralPath $firstRunLog -Encoding utf8
-    # Print only KritaEX's own window, including the native frame. Avoid desktop
-    # captures and do not mistake a runner with unavailable window pixels for proof.
-    try {
-        Add-Type -AssemblyName System.Drawing.Common
-        $rect = [KritaExSmokeWindow+Rect]::new()
-        if (![KritaExSmokeWindow]::GetWindowRect($windowHandle, [ref]$rect)) { throw 'Window size unavailable' }
-        $width = $rect.Right - $rect.Left
-        $height = $rect.Bottom - $rect.Top
-        if ($width -lt 320 -or $height -lt 240 -or $width -gt 4096 -or $height -gt 4096) {
-            throw "Unexpected window size: $width x $height"
-        }
-        $bitmap = [Drawing.Bitmap]::new($width, $height)
-        try {
-            $graphics = [Drawing.Graphics]::FromImage($bitmap)
-            try {
-                $dc = $graphics.GetHdc()
-                try { $ok = [KritaExSmokeWindow]::PrintWindow($windowHandle, $dc, 2) }
-                finally { $graphics.ReleaseHdc($dc) }
-            } finally { $graphics.Dispose() }
-            if (!$ok) { throw 'PrintWindow did not return pixels' }
-            $samples = for ($i = 1; $i -lt 8; ++$i) {
-                for ($j = 1; $j -lt 8; ++$j) {
-                    $bitmap.GetPixel([int]($i * $width / 8), [int]($j * $height / 8)).ToArgb()
+    # Two launches through the installed shortcut entry point, in the same
+    # profile, separate first-time resource indexing from ordinary startup.
+    # These are measurements on the runner, not a 4 GB device benchmark.
+    foreach ($launch in @(
+        @{ Label = 'first-launch'; Phases = 'startup-phases' },
+        @{ Label = 'warm-launch'; Phases = 'warm-startup-phases' }
+    )) {
+        $firstRunLog = Join-Path $OutputDirectory "installed-version-$($launch.Label).log"
+        $env:KRITAEX_STARTUP_TRACE = Join-Path $OutputDirectory "installed-version-$($launch.Phases).log"
+        $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory $installDir
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $gui = $null
+        $workspace = $null
+        $lastWindows = ''
+        do {
+            $candidates = @(Get-SmokeGuiProcess)
+            foreach ($candidate in $candidates) {
+                # Windows may report the splash as Process.MainWindowHandle. Check
+                # the actual visible windows owned by the installed application.
+                $windows = @([KritaExSmokeWindow]::ForProcess([uint32]$candidate.Id))
+                $description = ($windows | Format-Table Handle,Title,ClassName,Width,Height,Resizable,Enabled -AutoSize | Out-String).Trim()
+                if ($description -ne $lastWindows) {
+                    "After $($timer.ElapsedMilliseconds) ms, PID $($candidate.Id):", $description |
+                        Add-Content -LiteralPath $firstRunLog -Encoding utf8
+                    $lastWindows = $description
+                }
+                $workspace = $windows | Where-Object {
+                    $_.Title -match 'Krita\s*EX' -and $_.Enabled -and $_.Resizable -and $_.Width -ge 320 -and $_.Height -ge 240
+                } | Sort-Object { $_.Width * $_.Height } -Descending | Select-Object -First 1
+                if ($workspace -and $candidate.Responding) {
+                    $gui = $candidate
+                    break
                 }
             }
-            if (@($samples | Select-Object -Unique).Count -lt 3) { throw 'Window capture was blank' }
-            $bitmap.Save((Join-Path $OutputDirectory 'installed-first-launch.png'), [Drawing.Imaging.ImageFormat]::Png)
-        } finally { $bitmap.Dispose() }
-    } catch {
-        Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
-        Write-Warning "First-launch window capture unavailable: $_"
-    }
-    # Get-Process discovers an existing child and may otherwise discard its
-    # last system handle before ExitCode is read. Keep it open across GUI shutdown.
-    $processHandle = $gui.Handle
-    $gui.Refresh()
-    $closePosted = [KritaExSmokeWindow]::PostMessageW($windowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-    Add-Content -LiteralPath $firstRunLog -Value "Close request posted: $closePosted; PID: $($gui.Id)"
-    if (!$gui.WaitForExit(30000)) {
+            if (!$gui) { Start-Sleep -Milliseconds 300 }
+        } while (!$gui -and $timer.Elapsed.TotalSeconds -lt 150)
+        if (!$gui) {
+            $candidates | Format-List Id,MainWindowHandle,MainWindowTitle,Responding | Out-File $firstRunLog -Append
+            throw "Installed $($launch.Label) did not show a responsive KritaEX workspace"
+        }
+        $windowHandle = $workspace.Handle
         $gui.Refresh()
-        Add-Content -LiteralPath $firstRunLog -Value "Still running: title='$($gui.MainWindowTitle)'; HWND=$($gui.MainWindowHandle); responding=$($gui.Responding)"
-        throw 'First-launch application did not exit after closing its workspace'
-    }
-    [uint32]$exitCode = 0
-    if (![KritaExSmokeWindow]::GetExitCodeProcess($processHandle, [ref]$exitCode)) {
-        $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-        throw "Could not verify the installed KritaEX exit code (Windows error $errorCode)"
-    }
-    Add-Content -LiteralPath $firstRunLog -Value "Exit code: $exitCode"
-    $gui.Dispose()
-    if (!$closePosted -or $exitCode -ne 0) {
-        throw "First-launch workspace did not close cleanly (exit code $exitCode)"
+        $startupMs = $timer.ElapsedMilliseconds
+        $workingMiB = [Math]::Round($gui.WorkingSet64 / 1MB, 1)
+        $peakWorkingMiB = [Math]::Round($gui.PeakWorkingSet64 / 1MB, 1)
+        $privateMiB = [Math]::Round($gui.PrivateMemorySize64 / 1MB, 1)
+        "Window: $($workspace.Title); startup: $startupMs ms; working set: $workingMiB MiB; peak working set: $peakWorkingMiB MiB; private bytes: $privateMiB MiB" |
+            Add-Content -LiteralPath $firstRunLog -Encoding utf8
+        Write-Host "Installed workspace ($($launch.Label)): $startupMs ms; working set $workingMiB MiB, peak $peakWorkingMiB MiB, private $privateMiB MiB"
+        if ($launch.Label -eq 'first-launch') {
+            # Print only KritaEX's own window, including the native frame. Avoid desktop
+            # captures and do not mistake a runner with unavailable window pixels for proof.
+            try {
+                Add-Type -AssemblyName System.Drawing.Common
+                $rect = [KritaExSmokeWindow+Rect]::new()
+                if (![KritaExSmokeWindow]::GetWindowRect($windowHandle, [ref]$rect)) { throw 'Window size unavailable' }
+                $width = $rect.Right - $rect.Left
+                $height = $rect.Bottom - $rect.Top
+                if ($width -lt 320 -or $height -lt 240 -or $width -gt 4096 -or $height -gt 4096) {
+                    throw "Unexpected window size: $width x $height"
+                }
+                $bitmap = [Drawing.Bitmap]::new($width, $height)
+                try {
+                    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                    try {
+                        $dc = $graphics.GetHdc()
+                        try { $ok = [KritaExSmokeWindow]::PrintWindow($windowHandle, $dc, 2) }
+                        finally { $graphics.ReleaseHdc($dc) }
+                    } finally { $graphics.Dispose() }
+                    if (!$ok) { throw 'PrintWindow did not return pixels' }
+                    $samples = for ($i = 1; $i -lt 8; ++$i) {
+                        for ($j = 1; $j -lt 8; ++$j) {
+                            $bitmap.GetPixel([int]($i * $width / 8), [int]($j * $height / 8)).ToArgb()
+                        }
+                    }
+                    if (@($samples | Select-Object -Unique).Count -lt 3) { throw 'Window capture was blank' }
+                    $bitmap.Save((Join-Path $OutputDirectory 'installed-first-launch.png'), [Drawing.Imaging.ImageFormat]::Png)
+                } finally { $bitmap.Dispose() }
+            } catch {
+                Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
+                Write-Warning "First-launch window capture unavailable: $_"
+            }
+        }
+        # Get-Process discovers an existing child and may otherwise discard its
+        # last system handle before ExitCode is read. Keep it open across GUI shutdown.
+        $processHandle = $gui.Handle
+        $gui.Refresh()
+        $closePosted = [KritaExSmokeWindow]::PostMessageW($windowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        Add-Content -LiteralPath $firstRunLog -Value "Close request posted: $closePosted; PID: $($gui.Id)"
+        if (!$gui.WaitForExit(30000)) {
+            $gui.Refresh()
+            Add-Content -LiteralPath $firstRunLog -Value "Still running: title='$($gui.MainWindowTitle)'; HWND=$($gui.MainWindowHandle); responding=$($gui.Responding)"
+            throw "Installed $($launch.Label) did not exit after closing its workspace"
+        }
+        [uint32]$exitCode = 0
+        if (![KritaExSmokeWindow]::GetExitCodeProcess($processHandle, [ref]$exitCode)) {
+            $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            throw "Could not verify the installed KritaEX exit code (Windows error $errorCode)"
+        }
+        Add-Content -LiteralPath $firstRunLog -Value "Exit code: $exitCode"
+        $gui.Dispose()
+        if (!$closePosted -or $exitCode -ne 0) {
+            throw "Installed $($launch.Label) did not close cleanly (exit code $exitCode)"
+        }
     }
 } finally {
     foreach ($process in @(Get-SmokeGuiProcess)) { if (!$process.HasExited) { $process.Kill($true) } }
