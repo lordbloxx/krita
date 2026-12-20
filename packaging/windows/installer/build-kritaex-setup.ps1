@@ -121,6 +121,7 @@ foreach ($name in @('PATH', 'APPDATA', 'LOCALAPPDATA', 'QT_QPA_PLATFORM', 'NOSPL
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $started = $null
+$firstLaunchAccent = $null
 function Get-SmokeGuiProcess {
     Get-Process -Name 'krita' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -ieq $application }
@@ -258,6 +259,9 @@ public static class KritaExSmokeWindow {
                     }
                     if (@($samples | Select-Object -Unique).Count -lt 3) { throw 'Window capture was blank' }
                     $bitmap.Save((Join-Path $OutputDirectory 'installed-first-launch.png'), [Drawing.Imaging.ImageFormat]::Png)
+                    # Sample the procedural upper-left sweep, away from controls and frame.
+                    $firstLaunchAccent = $bitmap.GetPixel([int]($width * 0.10), [int]($height * 0.18))
+                    Add-Content -LiteralPath $firstRunLog -Value "Welcome sweep pixel: $firstLaunchAccent"
                 } finally { $bitmap.Dispose() }
             } catch {
                 Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
@@ -304,6 +308,10 @@ if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'KritaEX uninstaller timed 
 if ($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $launcher) -or (Test-Path -LiteralPath $icon) -or
     (Test-Path -LiteralPath $startMenuLink) -or (Test-Path -LiteralPath $desktopLink) -or
     !(Test-Path -LiteralPath $marker -PathType Leaf)) { throw "Uninstall verification failed: $($p.ExitCode)" }
+
+if ($null -eq $firstLaunchAccent -or $firstLaunchAccent.R -lt ([Math]::Max($firstLaunchAccent.G, $firstLaunchAccent.B) + 25)) {
+    throw "A clean install did not show the KritaEX red welcome theme (sample: $firstLaunchAccent)"
+}
 
 $sourceZip = Join-Path $OutputDirectory 'KritaEX-v0.5-Source.zip'
 git -C $RepositoryRoot archive --format=zip "--output=$sourceZip" '--prefix=KritaEX-v0.5/' $revision
