@@ -10,6 +10,8 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QLabel>
 #include <QGridLayout>
 #include <QIcon>
 #include <QLineEdit>
@@ -55,6 +57,7 @@
 #include "KisViewManager.h"
 #include "kis_canvas_resource_provider.h"
 #include "kis_paintop_preset.h"
+#include "kis_scratch_pad.h"
 #include <KoCanvasResourceProvider.h>
 #include <KoColor.h>
 #include <KoColorPatch.h>
@@ -399,6 +402,70 @@ private Q_SLOTS:
         QTRY_VERIFY(resources->currentPreset() == chosenBrush);
         QTRY_COMPARE(resources->size(), qreal(27.0));
         brushSearch->clear();
+
+        {
+            startupCheckpoint("Validating native Brush Settings and test strokes");
+            auto *button = carousel->findChild<QToolButton *>(QStringLiteral("KritaExBrushSettingsToggle"));
+            auto *panel = carousel->findChild<QWidget *>(QStringLiteral("KritaExBrushSettings"));
+            QVERIFY(button && button->isVisible() && panel && !panel->isVisible());
+            QTest::mouseClick(button, Qt::LeftButton);
+            QTRY_VERIFY(panel->isVisible() && button->isChecked());
+            const auto slider = [carousel](const char *name) {
+                return carousel->findChild<QDoubleSpinBox *>(QString::fromLatin1(name));
+            };
+            auto *size = slider("KritaExBrushSettingsSize");
+            auto *opacity = slider("KritaExBrushSettingsOpacity");
+            auto *flow = slider("KritaExBrushFlow");
+            auto *compactSize = slider("KritaExBrushSize");
+            auto *compactOpacity = slider("KritaExBrushOpacity");
+            auto *title = panel->findChild<QLabel *>(QStringLiteral("KritaExBrushSettingsPreset"));
+            QVERIFY(size && opacity && flow && compactSize && compactOpacity && title);
+            QCOMPARE(title->text(), expectedName);
+            const auto oldOpacity = resources->opacity();
+            const auto oldFlow = resources->flow();
+            size->setValue(33.0);
+            QTRY_COMPARE(resources->size(), qreal(33.0));
+            QTRY_COMPARE(compactSize->value(), 33.0);
+            compactSize->setValue(23.0);
+            QTRY_COMPARE(size->value(), 23.0);
+            opacity->setValue(76.0);
+            QTRY_COMPARE(qRound(resources->opacity() * 100), 76);
+            QTRY_COMPARE(compactOpacity->value(), 76.0);
+            flow->setValue(83.0);
+            QTRY_COMPARE(qRound(resources->flow() * 100), 83);
+            resources->setOpacity(0.91);
+            QTRY_COMPARE(opacity->value(), 91.0);
+
+            auto *pad = panel->findChild<KisScratchPad *>(QStringLiteral("KritaExBrushTestArea"));
+            auto *clearPad = panel->findChild<QToolButton *>(QStringLiteral("KritaExBrushClearTestArea"));
+            QTRY_VERIFY(pad && pad->isVisible() && clearPad && clearPad->isVisible());
+            QVERIFY(pad->width() >= 80 && pad->height() >= 48);
+            const auto foreground = provider->foregroundColor();
+            provider->setForegroundColor(KoColor(Qt::black, foreground.colorSpace()));
+            const auto documentPaint = view->currentNode()->paintDevice();
+            QVERIFY(documentPaint);
+            const QRect canvasBounds = documentPaint->exactBounds();
+            QTest::mouseClick(clearPad, Qt::LeftButton);
+            const QImage blank = pad->copyScratchpadImageData();
+            const QPoint penStart(pad->width() / 4, pad->height() / 2);
+            QTest::mousePress(pad, Qt::LeftButton, Qt::NoModifier, penStart);
+            for (int dx = 4; dx <= 36; dx += 4) {
+                QTest::mouseMove(pad, penStart + QPoint(dx, dx / 6), 3);
+            }
+            QTest::mouseRelease(pad, Qt::LeftButton, Qt::NoModifier, penStart + QPoint(36, 6));
+            QTRY_VERIFY(pad->copyScratchpadImageData() != blank);
+            QCOMPARE(documentPaint->exactBounds(), canvasBounds);
+            QVERIFY(captureNativeWindow(window.data(), QStringLiteral("09-brush-settings.png")));
+            QTest::mouseClick(clearPad, Qt::LeftButton);
+            QTRY_VERIFY(pad->copyScratchpadImageData() == blank);
+            QTest::mouseClick(button, Qt::LeftButton);
+            QTRY_VERIFY(!panel->isVisible() && cards->isVisible());
+            resources->setSize(27.0);
+            resources->setOpacity(oldOpacity);
+            resources->setFlow(oldFlow);
+            provider->setForegroundColor(foreground);
+            startupCheckpoint("Brush Settings synced active parameters; test stroke was painted and cleared");
+        }
 #endif
 
         startupCheckpoint("Opening the Themes menu with the canvas active");
