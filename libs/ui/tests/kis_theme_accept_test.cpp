@@ -7,6 +7,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QGridLayout>
 #include <QIcon>
 #include <QLineEdit>
 #include <QListView>
@@ -47,7 +48,9 @@
 #include "KisViewManager.h"
 #include "kis_canvas_resource_provider.h"
 #include "kis_paintop_preset.h"
+#include <KoCanvasResourceProvider.h>
 #include <KoColor.h>
+#include <KoColorPatch.h>
 #include <KoColorSpaceRegistry.h>
 #include "KisPart.h"
 
@@ -265,6 +268,59 @@ private Q_SLOTS:
         QVERIFY(carousel);
         QTRY_VERIFY(carousel->isVisible());
         QCOMPARE(window->dockWidgetArea(carousel), Qt::BottomDockWidgetArea);
+
+        // The right-hand tabs must lead to actual dockers, and picking a
+        // mixed swatch must update the active document's drawing color.
+        auto *colorDock = window->findChild<QDockWidget *>(QStringLiteral("ColorSelectorNg"));
+        auto *paletteDock = window->findChild<QDockWidget *>(QStringLiteral("PaletteDocker"));
+        auto *mixerDock = window->findChild<QDockWidget *>(QStringLiteral("DigitalMixer"));
+        QVERIFY(colorDock && paletteDock && mixerDock);
+        QCOMPARE(window->dockWidgetArea(mixerDock), Qt::RightDockWidgetArea);
+        QVERIFY(window->tabifiedDockWidgets(colorDock).contains(paletteDock));
+        QVERIFY(window->tabifiedDockWidgets(colorDock).contains(mixerDock));
+        QTRY_VERIFY(colorDock->isVisible());
+        QTabBar *colorTabs = nullptr;
+        int mixerIndex = -1;
+        int colorIndex = -1;
+        for (auto *tabBar : window->findChildren<QTabBar *>()) {
+            if (!tabBar->isVisible()) continue;
+            int color = -1;
+            int mixer = -1;
+            for (int i = 0; i < tabBar->count(); ++i) {
+                if (tabBar->tabText(i) == QStringLiteral("Color")) color = i;
+                if (tabBar->tabText(i) == QStringLiteral("Mixer")) mixer = i;
+            }
+            if (color >= 0 && mixer >= 0) {
+                colorTabs = tabBar;
+                colorIndex = color;
+                mixerIndex = mixer;
+                break;
+            }
+        }
+        QVERIFY(colorTabs);
+        QTest::mouseClick(colorTabs, Qt::LeftButton, Qt::NoModifier, colorTabs->tabRect(mixerIndex).center());
+        QTRY_COMPARE(colorTabs->currentIndex(), mixerIndex);
+        QVERIFY(mixerDock->widget());
+        auto *mixerGrid = qobject_cast<QGridLayout *>(mixerDock->widget()->layout());
+        QVERIFY(mixerGrid);
+        auto *gradientItem = mixerGrid->itemAtPosition(3, 0);
+        auto *gradientSwatch = gradientItem ? qobject_cast<KoColorPatch *>(gradientItem->widget()) : nullptr;
+        QVERIFY(gradientSwatch && gradientSwatch->isVisible());
+        auto *provider = view->canvasBase()->resourceManager();
+        QVERIFY(provider);
+        const auto beforeMix = provider->foregroundColor();
+        const auto mixed = gradientSwatch->color();
+        const QColor expectedMixed = mixed.toQColor();
+        QVERIFY(expectedMixed.isValid());
+        provider->setForegroundColor(KoColor(expectedMixed == QColor(Qt::black) ? Qt::white : Qt::black,
+                                             mixed.colorSpace()));
+        QVERIFY(provider->foregroundColor().toQColor() != expectedMixed);
+        QTest::mouseClick(gradientSwatch, Qt::LeftButton);
+        QTRY_COMPARE(provider->foregroundColor().toQColor(), expectedMixed);
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("07-color-mixer.png")));
+        provider->setForegroundColor(beforeMix);
+        QTest::mouseClick(colorTabs, Qt::LeftButton, Qt::NoModifier, colorTabs->tabRect(colorIndex).center());
+        QTRY_COMPARE(colorTabs->currentIndex(), colorIndex);
         for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff"}) {
             auto *legacyToolbar = window->findChild<QToolBar *>(QString::fromLatin1(name));
             QVERIFY2(legacyToolbar, name);
