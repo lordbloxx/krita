@@ -10,6 +10,12 @@
 #include <QSlider>
 #include <QGridLayout>
 #include <QEvent>
+#include <QCheckBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QToolButton>
 
 #include "kis_icon_utils.h"
 #include "kis_image_config.h"
@@ -102,7 +108,96 @@ KisOnionSkinsDocker::KisOnionSkinsDocker(QWidget *parent) :
         connect(ui->resetFilter, SIGNAL(pressed()), m_filterButtonGroup, SLOT(reset()) );
     }
 
+    // These controls project onto the same equalizer and compositor as the
+    // advanced controls. Changing one side never resets the other side,
+    // custom per-offset opacities, frame color filters, or tint settings.
+    auto *quick = new QWidget(mainWidget);
+    quick->setObjectName(QStringLiteral("KritaEXOnionQuickControls"));
+    auto *form = new QFormLayout(quick);
+    form->setContentsMargins(0, 0, 0, 0);
+    auto *enabled = new QCheckBox(i18n("Show onion skins"), quick);
+    enabled->setObjectName(QStringLiteral("KritaEXOnionEnabled"));
+    enabled->setToolTip(i18n("Show onion skins on layers with the onion skin lightbulb enabled"));
+    form->addRow(enabled);
+
+    const int distance = m_equalizerWidget->getValues().maxDistance;
+    const auto makeSpin = [form, quick](const QString &name, const QString &label, int maximum) {
+        auto *spin = new QSpinBox(quick);
+        spin->setObjectName(name);
+        spin->setRange(0, maximum);
+        spin->setKeyboardTracking(false);
+        form->addRow(label, spin);
+        return spin;
+    };
+    auto *past = makeSpin(QStringLiteral("KritaEXOnionPast"), i18n("Past frames:"), distance);
+    auto *future = makeSpin(QStringLiteral("KritaEXOnionFuture"), i18n("Future frames:"), distance);
+    auto *opacity = makeSpin(QStringLiteral("KritaEXOnionOpacity"), i18n("Opacity:"), 100);
+    past->setToolTip(i18n("Select the nearest past frames"));
+    future->setToolTip(i18n("Select the nearest future frames"));
+    opacity->setSuffix(i18nc("The percent sign", "%"));
+    ui->verticalLayout->insertWidget(0, quick);
+
+    auto *details = new QToolButton(mainWidget);
+    details->setObjectName(QStringLiteral("KritaEXOnionPerFrame"));
+    details->setText(i18n("Per-frame settings"));
+    details->setCheckable(true);
+    details->setAutoRaise(true);
+    details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    details->setArrowType(Qt::RightArrow);
+    ui->verticalLayout->insertWidget(1, details);
+    m_equalizerWidget->hide();
+    const bool filterActive = ui->colorFilterGroupbox->isChecked();
+    ui->colorFilterGroupbox->setVisible(filterActive);
+    connect(details, &QToolButton::toggled, this, [this, details](bool expanded) {
+        details->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        m_equalizerWidget->setVisible(expanded);
+        // Do not conceal that filtering is active when the panel is collapsed.
+        ui->colorFilterGroupbox->setVisible(expanded || ui->colorFilterGroupbox->isChecked());
+    });
+    connect(ui->colorFilterGroupbox, &QGroupBox::toggled, this, [this, details](bool active) {
+        ui->colorFilterGroupbox->setVisible(active || details->isChecked());
+    });
+
+    const auto syncQuick = [this, enabled, past, future, opacity] {
+        const auto state = m_equalizerWidget->getValues();
+        const QSignalBlocker blockEnabled(enabled);
+        const QSignalBlocker blockPast(past);
+        const QSignalBlocker blockFuture(future);
+        const QSignalBlocker blockOpacity(opacity);
+        int pastCount = 0;
+        int futureCount = 0;
+        for (int i = 1; i <= state.maxDistance; ++i) {
+            pastCount += state.state.value(-i);
+            futureCount += state.state.value(i);
+        }
+        enabled->setChecked(state.state.value(0));
+        past->setValue(pastCount);
+        future->setValue(futureCount);
+        opacity->setValue(qRound(state.value.value(0)));
+    };
+    connect(m_equalizerWidget, &KisEqualizerWidget::sigConfigChanged, quick, syncQuick);
+    connect(enabled, &QCheckBox::toggled, this, [this](bool on) {
+        auto state = m_equalizerWidget->getValues();
+        state.state[0] = on;
+        m_equalizerWidget->setValues(state);
+    });
+    const auto setFrameCount = [this](int direction, int count) {
+        auto state = m_equalizerWidget->getValues();
+        for (int i = 1; i <= state.maxDistance; ++i) {
+            state.state[direction * i] = i <= count;
+        }
+        m_equalizerWidget->setValues(state);
+    };
+    connect(past, qOverload<int>(&QSpinBox::valueChanged), this, [setFrameCount](int n) { setFrameCount(-1, n); });
+    connect(future, qOverload<int>(&QSpinBox::valueChanged), this, [setFrameCount](int n) { setFrameCount(1, n); });
+    connect(opacity, qOverload<int>(&QSpinBox::valueChanged), this, [this](int percent) {
+        auto state = m_equalizerWidget->getValues();
+        state.value[0] = percent;
+        m_equalizerWidget->setValues(state);
+    });
+
     loadSettings();
+    syncQuick();
     KisOnionSkinCompositor::instance()->configChanged();
 
     // this mostly hides the checkboxes since no filtering is done by default
