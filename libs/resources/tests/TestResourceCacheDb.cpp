@@ -92,8 +92,20 @@ void TestResourceCacheDb::testMetaData()
     QMap<QString, QVariant> m2 = KisResourceCacheDb::metaDataForId(1, "test");
     QVERIFY(m1 == m2);
 
+    // Updating a resource's metadata must not commit the caller's transaction.
+    // The import path writes many resources in one transaction.
+    QSqlDatabase sqlDb = QSqlDatabase::database();
+    QVERIFY(sqlDb.transaction());
+    QMap<QString, QVariant> pendingMetadata = m1;
+    pendingMetadata["string"] = QString("pending");
+    QVERIFY(KisResourceCacheDb::updateMetaDataForId(pendingMetadata, 1, "test"));
+    QVERIFY(KisResourceCacheDb::metaDataForId(1, "test") == pendingMetadata);
+    QVERIFY2(sqlDb.rollback(), qPrintable(sqlDb.lastError().text()));
+    QVERIFY(KisResourceCacheDb::metaDataForId(1, "test") == m1);
+
     // Test deleting metadata
     r = KisResourceCacheDb::updateMetaDataForId(QMap<QString, QVariant>(), 1, "test");
+    QVERIFY(r);
     QMap<QString, QVariant> m3 = KisResourceCacheDb::metaDataForId(1, "test");
     QVERIFY(m3.size() == 0);
 }
