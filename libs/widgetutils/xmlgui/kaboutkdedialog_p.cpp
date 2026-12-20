@@ -48,7 +48,7 @@ KisKAboutKdeDialog::KisKAboutKdeDialog(QWidget *parent)
     about->setMargin(10);
     about->setAlignment(Qt::AlignTop);
     about->setWordWrap(true);
-    about->setOpenExternalLinks(true);
+    about->setOpenExternalLinks(false);
     about->setTextInteractionFlags(Qt::TextBrowserInteraction);
     about->setText(i18n("<html>"
                         "<b>KDE</b> is a world-wide network of software engineers, artists, writers, translators and facilitators "
@@ -67,7 +67,7 @@ KisKAboutKdeDialog::KisKAboutKdeDialog(QWidget *parent)
     report->setMargin(10);
     report->setAlignment(Qt::AlignTop);
     report->setWordWrap(true);
-    report->setOpenExternalLinks(true);
+    report->setOpenExternalLinks(false);
     report->setTextInteractionFlags(Qt::TextBrowserInteraction);
     report->setText(i18n("<html>"
                          "Software can always be improved, and the KDE team is ready to "
@@ -85,7 +85,7 @@ KisKAboutKdeDialog::KisKAboutKdeDialog(QWidget *parent)
     join->setMargin(10);
     join->setAlignment(Qt::AlignTop);
     join->setWordWrap(true);
-    join->setOpenExternalLinks(true);
+    join->setOpenExternalLinks(false);
     join->setTextInteractionFlags(Qt::TextBrowserInteraction);
     join->setText(i18n("<html>"
                        "You do not have to be a software developer to be a member of the "
@@ -107,7 +107,7 @@ KisKAboutKdeDialog::KisKAboutKdeDialog(QWidget *parent)
     support->setMargin(10);
     support->setAlignment(Qt::AlignTop);
     support->setWordWrap(true);
-    support->setOpenExternalLinks(true);
+    support->setOpenExternalLinks(false);
     support->setTextInteractionFlags(Qt::TextBrowserInteraction);
 
     QStringList supportText;

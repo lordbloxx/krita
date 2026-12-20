@@ -47,7 +47,7 @@ KisSplashSourceDialog::KisSplashSourceDialog(const QString &key, QWidget *parent
 #endif
     };
 
-    m_explanationLabel->setOpenExternalLinks(true);
+    m_explanationLabel->setOpenExternalLinks(false);
     m_explanationLabel->setText(
         QStringLiteral("%1<ul>%2</ul>").arg(explanationText.toHtmlEscaped(), purchaseOptions.join(QString())));
 #endif

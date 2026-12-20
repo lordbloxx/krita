@@ -208,7 +208,6 @@ QAction *KisKHelpMenu::action(MenuId id) const
 
 void KisKHelpMenu::appHelpActivated()
 {
-    QDesktopServices::openUrl(QUrl(QStringLiteral("help:/")));
 }
 
 void KisKHelpMenu::aboutApplication()
@@ -229,9 +228,6 @@ void KisKHelpMenu::aboutKDE()
 
 void KisKHelpMenu::reportBug()
 {
-    QDesktopServices::openUrl(
-        QUrl(QStringLiteral("https://krita.org/%1/report-a-bug/?pk_campaign=main-menu&pk_kwd=report-bug")
-                 .arg(KisWebsiteLanguages::getAutoKritaOrgLang())));
 }
 
 void KisKHelpMenu::switchApplicationLanguage()

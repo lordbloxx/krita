@@ -72,19 +72,6 @@ void KisNewsItem::notificationReleased()
 void KisNewsItem::openLink()
 {
     dismiss();
-    if (m_analyticsTrackingParameters != "") {
-
-        // use title in analytics query string
-        QString linkTitle = titleLabel->text();
-        linkTitle = linkTitle.simplified(); // trims and makes 1 white space
-        linkTitle = linkTitle.replace(" ", "");
-
-        m_analyticsTrackingParameters = m_analyticsTrackingParameters.append(linkTitle);
-        QDesktopServices::openUrl(QUrl(webLink.append(m_analyticsTrackingParameters)));
-
-    } else {
-        QDesktopServices::openUrl(QUrl(webLink));
-    }
 }
 
 void KisNewsItem::setAnalyticsTracking(QString text)

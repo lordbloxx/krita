@@ -24,7 +24,7 @@ KisWarningWidget::KisWarningWidget(QWidget *parent)
 
     m_warningText = new QLabel(this);
     m_warningText->setWordWrap(true);
-    m_warningText->setOpenExternalLinks(true);
+    m_warningText->setOpenExternalLinks(false);
     hLayout->addWidget(m_warningText, 1);
 
     setLayout(hLayout);

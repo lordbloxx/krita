@@ -631,7 +631,7 @@ KisMainWindow::KisMainWindow(QUuid uuid)
         connect(d->helpMenu, SIGNAL(showAboutApplication()), SLOT(showAboutApplication()));
     }
 
-    // Custom handling of help action for manual URL outside docs.kde.org.
+    // F1 opens the local keyboard shortcuts dialog.
     QAction *helpAction = actionCollection()->action("help_contents");
     helpAction->disconnect(SIGNAL(triggered()));
     connect(helpAction, SIGNAL(triggered()), this, SLOT(showManual()));
@@ -3885,7 +3885,9 @@ void KisMainWindow::initializeGeometry()
 
 void KisMainWindow::showManual()
 {
-    QDesktopServices::openUrl(QUrl("https://docs.krita.org"));
+    if (QAction *shortcutsAction = actionCollection()->action("options_configure_keybinding")) {
+        shortcutsAction->trigger();
+    }
 }
 
 void KisMainWindow::showDockerTitleBars(bool show)
