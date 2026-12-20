@@ -2660,7 +2660,8 @@ QDockWidget* KisMainWindow::createDockWidget(KoDockFactoryBase* factory)
         if (panelId == QLatin1String("ToolBox") ||
             panelId == QLatin1String("ColorSelectorNg") ||
             panelId == QLatin1String("KisLayerBox") ||
-            panelId == QLatin1String("PaletteDocker")) {
+            panelId == QLatin1String("PaletteDocker") ||
+            panelId == QLatin1String("DigitalMixer")) {
             const QPointer<QDockWidget> panel(dockWidget);
             const QString originalStyle = panel->styleSheet();
             const auto updatePanelFrame = [panel, panelId, originalStyle] {
@@ -2975,6 +2976,7 @@ bool KisMainWindow::applyExDrawingWorkspace()
     auto *layers = dockWidget(QStringLiteral("KisLayerBox"));
     auto *presets = dockWidget(QStringLiteral("KritaExBrushStrip"));
     auto *palette = dockWidget(QStringLiteral("PaletteDocker"));
+    auto *mixer = dockWidget(QStringLiteral("DigitalMixer"));
 
     if (!tools || !colors || !layers || !presets ||
         !tools->isAreaAllowed(Qt::LeftDockWidgetArea) ||
@@ -2985,9 +2987,10 @@ bool KisMainWindow::applyExDrawingWorkspace()
     }
 
     const bool usePalette = palette && palette->isAreaAllowed(Qt::RightDockWidgetArea);
+    const bool useMixer = mixer && mixer->isAreaAllowed(Qt::RightDockWidgetArea);
     for (QDockWidget *dock : dockWidgets()) {
         if (dock && dock != tools && dock != colors && dock != layers && dock != presets
-            && (!usePalette || dock != palette)) {
+            && (!usePalette || dock != palette) && (!useMixer || dock != mixer)) {
             // The remaining dockers retain their state and can be reopened from Settings.
             dock->hide();
         }
@@ -3000,14 +3003,22 @@ bool KisMainWindow::applyExDrawingWorkspace()
         dock->show();
     };
     placeDock(tools, Qt::LeftDockWidgetArea);
+    colors->setWindowTitle(i18nc("@title:window compact drawing workspace", "Color"));
     placeDock(colors, Qt::RightDockWidgetArea);
     placeDock(layers, Qt::RightDockWidgetArea);
     splitDockWidget(colors, layers, Qt::Vertical);
     if (usePalette) {
         placeDock(palette, Qt::RightDockWidgetArea);
         tabifyDockWidget(colors, palette);
-        colors->raise();
     }
+    if (useMixer) {
+        mixer->setWindowTitle(i18nc("@title:window compact drawing workspace", "Mixer"));
+        placeDock(mixer, Qt::RightDockWidgetArea);
+        tabifyDockWidget(colors, mixer);
+    }
+    // Keep the wheel as the landing tab without taking away the separate
+    // native palette and mixer or weakening their canvas bindings.
+    colors->raise();
     placeDock(presets, Qt::BottomDockWidgetArea);
     // Request a narrow starting width; Qt still enforces the dock's minimum
     // and leaves it freely resizable, including when all tools are expanded.
