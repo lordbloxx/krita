@@ -6,11 +6,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: krita-ex-autumn-windows
+  group: krita-ex-windows-${{ github.ref_name }}
   cancel-in-progress: true
 jobs:
   portable:
-    if: github.ref == 'refs/heads/krita-ex-autumn'
+    if: github.ref == 'refs/heads/krita-ex-autumn' || github.ref == 'refs/heads/krita-ex-v0.6'
     runs-on: windows-2025
     timeout-minutes: 330
     outputs:
