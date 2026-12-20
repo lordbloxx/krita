@@ -68,7 +68,9 @@ def verify(profile, config, source):
     if (profile / 'paintoppresets' / BRUSH_FILE).read_bytes() != clone_preset(source.read_bytes()):
         raise RuntimeError('Custom brush bytes changed')
     parsed = configparser.RawConfigParser(strict=False)
-    parsed.read_string(config.read_text(encoding='utf-8-sig'))
+    # KConfig serializes ungrouped entries before the first [section].
+    # Treat them as a separate group while checking the actual [theme].
+    parsed.read_string('[KritaEX test ungrouped entries]\n' + config.read_text(encoding='utf-8-sig'))
     if parsed.get('theme', 'Theme', fallback='') != THEME:
         raise RuntimeError('The custom theme was not retained')
     database = (profile / 'resourcecache.sqlite').resolve().as_uri()
