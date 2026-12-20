@@ -433,7 +433,31 @@ private Q_SLOTS:
             }
             std::fflush(stderr);
         };
+        const auto drawingLayoutIsCompact = [&] {
+            for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff", "PresetDocker"}) {
+                const auto *widget = window->findChild<QWidget *>(QString::fromLatin1(name));
+                if (!widget || !widget->isHidden()) return false;
+            }
+            return true;
+        };
+        const auto selectedTabPaintsAccent = [&](const QColor &accent) {
+            auto *tabs = window->findChild<QTabBar *>(QStringLiteral("KritaExBrushTabs"));
+            if (!tabs || !tabs->isVisible() || tabs->currentIndex() < 0) return false;
+            const QRect logical = tabs->tabRect(tabs->currentIndex()).intersected(tabs->rect());
+            if (logical.isEmpty()) return false;
+            const QImage actual = tabs->grab(logical).toImage();
+            if (actual.isNull()) return false;
+            int exactMatches = 0;
+            for (int y = 0; y < actual.height(); ++y) {
+                for (int x = 0; x < actual.width(); ++x) {
+                    if (actual.pixelColor(x, y) == accent) ++exactMatches;
+                }
+            }
+            return exactMatches * 10 > actual.width() * actual.height();
+        };
         traceDrawingLayout("before animation");
+        QVERIFY(drawingLayoutIsCompact());
+        QTRY_VERIFY(selectedTabPaintsAccent(original.color(QPalette::Highlight)));
         startupCheckpoint("Validating the native animation workspace and frame strip");
         auto *animation = window->actionCollection()->action(QStringLiteral("kritaex_animation_workspace"));
         QVERIFY(animation && animation->isEnabled());
@@ -471,6 +495,7 @@ private Q_SLOTS:
         QTRY_VERIFY(!animation->isChecked());
         QTRY_COMPARE(timeline->isVisible(), timelineWasVisible);
         traceDrawingLayout("after animation restored");
+        QTRY_VERIFY(drawingLayoutIsCompact());
         QCOMPARE(window->activeView(), view);
 #endif
 
@@ -491,11 +516,16 @@ private Q_SLOTS:
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
 #ifdef Q_OS_WIN
         traceDrawingLayout("theme preview");
+        QTRY_VERIFY(drawingLayoutIsCompact());
+        QTRY_VERIFY(selectedTabPaintsAccent(requested));
 #endif
         startupCheckpoint("Canceling preview using Escape");
         QTest::keyClick(dialog.data(), Qt::Key_Escape);
         QTRY_VERIFY(dialog.isNull());
         QTRY_COMPARE(qApp->palette(), original);
+#ifdef Q_OS_WIN
+        QTRY_VERIFY(selectedTabPaintsAccent(original.color(QPalette::Highlight)));
+#endif
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
 
         actions.constFirst()->trigger();
@@ -524,14 +554,16 @@ private Q_SLOTS:
         QCOMPARE(qApp->palette().color(QPalette::Highlight), requested);
 #ifdef Q_OS_WIN
         traceDrawingLayout("theme committed");
+        QTRY_VERIFY(drawingLayoutIsCompact());
+        QTRY_VERIFY(selectedTabPaintsAccent(requested));
 #endif
         QCOMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX #27a6ed"));
 
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("03-drawing-custom-color.png")));
         if (!qEnvironmentVariableIsSet("KRITAEX_THEME_PRESERVE_FOR_RESTART")) {
             actions.at(1)->trigger();
             QTRY_COMPARE(group.readEntry("Theme", QString()), QStringLiteral("KritaEX Default"));
         }
-        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("03-drawing-custom-color.png")));
         group.sync();
         document->setModified(false);
         QVERIFY(window->close());
