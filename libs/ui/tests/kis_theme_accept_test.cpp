@@ -3,6 +3,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QColorDialog>
+#include <QCheckBox>
+#include <QSpinBox>
 #include <QContextMenuEvent>
 #include <QFile>
 #include <QDialogButtonBox>
@@ -43,6 +45,8 @@
 #include "kis_config.h"
 #include "kis_canvas2.h"
 #include "kis_image.h"
+#include "kis_image_config.h"
+#include "kis_onion_skin_compositor.h"
 #include "kis_image_animation_interface.h"
 #include "kis_node.h"
 #include "kis_paint_device.h"
@@ -622,6 +626,73 @@ private Q_SLOTS:
         stageImage->waitForDone();
         QVERIFY(frameContainsSample(4));
         startupCheckpoint("Frame-card duplicate preserved pixels; delete, undo and layer lock passed");
+        startupCheckpoint("Validating compact Onion Skin controls with real raster frames");
+        // Add a mark that exists only in the next frame, then return to frame 3.
+        const QModelIndex frameFour = frames->model()->index(4, 0);
+        frames->scrollTo(frameFour);
+        QTRY_VERIFY(frames->viewport()->rect().contains(frames->visualRect(frameFour).center()));
+        QTest::mouseClick(frames->viewport(), Qt::LeftButton, Qt::NoModifier, frames->visualRect(frameFour).center());
+        QTRY_COMPARE(stageImage->animationInterface()->currentUITime(), 4);
+        stageImage->waitForDone();
+        const QRect nextMark(sample.translated(72, 0));
+        paint->fill(nextMark, KoColor(QColor(Qt::cyan), paint->colorSpace()));
+        node->setDirty(nextMark);
+        stageImage->waitForDone();
+        const QModelIndex frameThreeAgain = frames->model()->index(3, 0);
+        frames->scrollTo(frameThreeAgain);
+        QTRY_VERIFY(frames->viewport()->rect().contains(frames->visualRect(frameThreeAgain).center()));
+        QTest::mouseClick(frames->viewport(), Qt::LeftButton, Qt::NoModifier, frames->visualRect(frameThreeAgain).center());
+        QTRY_COMPARE(stageImage->animationInterface()->currentUITime(), 3);
+        stageImage->waitForDone();
+
+        auto *onion = window->findChild<QDockWidget *>(QStringLiteral("OnionSkinsDocker"));
+        QVERIFY(onion);
+        onion->raise();
+        auto *master = onion->findChild<QCheckBox *>(QStringLiteral("KritaEXOnionEnabled"));
+        auto *past = onion->findChild<QSpinBox *>(QStringLiteral("KritaEXOnionPast"));
+        auto *future = onion->findChild<QSpinBox *>(QStringLiteral("KritaEXOnionFuture"));
+        auto *opacity = onion->findChild<QSpinBox *>(QStringLiteral("KritaEXOnionOpacity"));
+        auto *perFrame = onion->findChild<QToolButton *>(QStringLiteral("KritaEXOnionPerFrame"));
+        QVERIFY(master && past && future && opacity && perFrame);
+        QTRY_VERIFY(master->isVisible() && past->isVisible() && future->isVisible() && opacity->isVisible());
+        QVERIFY(!perFrame->isChecked());
+        QTest::mouseClick(perFrame, Qt::LeftButton);
+        QVERIFY(perFrame->isChecked());
+        QTest::mouseClick(perFrame, Qt::LeftButton);
+        QVERIFY(!perFrame->isChecked());
+
+        past->setValue(0);
+        future->setValue(1);
+        opacity->setValue(73);
+        if (!master->isChecked()) QTest::keyClick(master, Qt::Key_Space);
+        QTRY_VERIFY(KisImageConfig(true).onionSkinState(0));
+        QTRY_VERIFY(KisImageConfig(true).onionSkinState(1));
+        QTRY_VERIFY(!KisImageConfig(true).onionSkinState(-1) && !KisImageConfig(true).onionSkinState(2));
+        QTRY_COMPARE(KisImageConfig(true).onionSkinOpacity(0), 186);
+
+        const auto nextGhostAlpha = [&]() {
+            KisPaintDeviceSP ghosts(new KisPaintDevice(paint->colorSpace()));
+            KisOnionSkinCompositor::instance()->composite(paint, ghosts, nextMark);
+            QColor value;
+            if (!ghosts->pixel(nextMark.center().x(), nextMark.center().y(), &value)) return -1;
+            return value.alpha();
+        };
+        QTRY_VERIFY(nextGhostAlpha() > 0);
+        const int highGhostAlpha = nextGhostAlpha();
+        opacity->setValue(20);
+        QTRY_COMPARE(KisImageConfig(true).onionSkinOpacity(0), 51);
+        QTRY_VERIFY(nextGhostAlpha() > 0 && nextGhostAlpha() < highGhostAlpha);
+        QTest::keyClick(master, Qt::Key_Space);
+        QTRY_VERIFY(!KisImageConfig(true).onionSkinState(0));
+        QTRY_COMPARE(nextGhostAlpha(), 0);
+        QTest::keyClick(master, Qt::Key_Space);
+        QTRY_VERIFY(nextGhostAlpha() > 0);
+        future->setValue(0);
+        QTRY_VERIFY(!KisImageConfig(true).onionSkinState(1));
+        QTRY_COMPARE(nextGhostAlpha(), 0);
+        QVERIFY(captureNativeWindow(window.data(), QStringLiteral("08-onion-skin-controls.png")));
+        startupCheckpoint("Onion Skin controls changed saved preferences and real next-frame ghost opacity");
+
         QVERIFY(captureNativeWindow(window.data(), QStringLiteral("05-animation-frame-strip.png")));
         QTest::mouseClick(modes, Qt::LeftButton, Qt::NoModifier, modes->tabRect(0).center());
         QTRY_VERIFY(!frames->isVisible());
