@@ -48,7 +48,7 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
     logo->setAlignment(Qt::AlignCenter);
     logo->setPixmap(QPixmap(QStringLiteral(":/krita-ex-logo.png")).scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     wdgTab->aboutTab->layout()->addWidget(logo);
-    QLabel *forkInfo = new QLabel(i18n("KritaEX is an independent free-software project based on Krita."), wdgTab->aboutTab);
+    QLabel *forkInfo = new QLabel(i18n("KritaEX 0.7 is an independent free-software project based on Krita."), wdgTab->aboutTab);
     forkInfo->setTextFormat(Qt::PlainText);
     forkInfo->setWordWrap(true);
     wdgTab->aboutTab->layout()->addWidget(forkInfo);

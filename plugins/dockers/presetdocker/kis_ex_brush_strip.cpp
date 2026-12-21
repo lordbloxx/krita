@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QEvent>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -37,78 +38,10 @@
 #include <kis_config.h>
 #include <kis_image_config.h>
 #include <kis_paintop_box.h>
-#include <kis_scratch_pad.h>
 #include <kis_slider_spin_box.h>
 #include <tool/kis_smoothing_options.h>
 
 namespace {
-
-class BrushCategoryTabs final : public QTabBar
-{
-public:
-    explicit BrushCategoryTabs(QWidget *parent)
-        : QTabBar(parent)
-    {
-        setObjectName(QStringLiteral("KritaExBrushTabs"));
-        refreshTheme();
-    }
-
-protected:
-    void changeEvent(QEvent *event) override
-    {
-        QTabBar::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange) {
-            refreshTheme();
-        }
-    }
-
-private:
-    void refreshTheme()
-    {
-        // QSS subcontrols otherwise cache palette() brushes from their first
-        // polish. A new stylesheet invalidates that cache on preview/Apply.
-        const auto colors = qApp->palette();
-        const QColor ink = colors.color(QPalette::WindowText);
-        const QColor surface = colors.color(QPalette::Base);
-        const QColor edge = colors.color(QPalette::Mid);
-        const QColor activeInk = colors.color(QPalette::HighlightedText);
-        const QColor active = colors.color(QPalette::Highlight);
-        const auto sheet = QStringLiteral(R"(
-            QTabBar#KritaExBrushTabs::tab {
-                color: %1; background-color: %2;
-                border: 1px solid %3; border-radius: 7px;
-                padding: 4px 8px; margin-right: 3px;
-            }
-            QTabBar#KritaExBrushTabs::tab:selected {
-                color: %4; background-color: %5; border-color: %5;
-            }
-            QTabBar#KritaExBrushTabs::tab:disabled { color: %3; }
-        )").arg(ink.name(), surface.name(), edge.name(), activeInk.name(), active.name());
-        if (styleSheet() != sheet) setStyleSheet(sheet);
-    }
-};
-
-class StripView final : public QListView
-{
-public:
-    using QListView::QListView;
-
-protected:
-    void wheelEvent(QWheelEvent *event) override
-    {
-        const auto delta = event->pixelDelta();
-        const auto angle = event->angleDelta();
-        const int step = !delta.isNull()
-            ? (delta.x() ? delta.x() : delta.y())
-            : (angle.x() ? angle.x() : angle.y()) / 3;
-        if (step != 0 && horizontalScrollBar()->maximum() > 0 && event->modifiers() == Qt::NoModifier) {
-            horizontalScrollBar()->setValue(horizontalScrollBar()->value() - step);
-            event->accept();
-            return;
-        }
-        QListView::wheelEvent(event);
-    }
-};
 
 class PresetCard final : public QStyledItemDelegate
 {
@@ -117,7 +50,7 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
     {
-        return QSize(108, 78);
+        return QSize(190, 48);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -126,7 +59,7 @@ public:
         const bool hovered = option.state & QStyle::State_MouseOver;
         const bool focused = option.state & QStyle::State_HasFocus;
         const auto &palette = option.palette;
-        const QRect frame = option.rect.adjusted(4, 4, -4, -4);
+        const QRect frame = option.rect.adjusted(2, 2, -2, -2);
         if (frame.width() <= 0 || frame.height() <= 0) return;
 
         painter->save();
@@ -137,7 +70,7 @@ public:
         painter->drawRoundedRect(frame, 7, 7);
 
         const int textHeight = option.fontMetrics.height();
-        const QRect imageArea = frame.adjusted(7, 4, -7, -(textHeight + 8));
+        const QRect imageArea(frame.left() + 6, frame.top() + 3, 60, frame.height() - 6);
         if (imageArea.width() > 0 && imageArea.height() > 0) {
             const qreal scale = painter->device()->devicePixelRatioF();
             const QSize target = imageArea.size() * scale;
@@ -152,11 +85,11 @@ public:
             }
         }
 
-        const QRect label(frame.left() + 6, frame.bottom() - textHeight - 5, frame.width() - 12, textHeight);
+        const QRect label(frame.left() + 74, frame.center().y() - textHeight / 2, qMax(0, frame.width() - 80), textHeight);
         const QString name = option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, label.width());
         painter->setFont(option.font);
         painter->setPen(palette.color(selected ? QPalette::HighlightedText : QPalette::ButtonText));
-        painter->drawText(label, Qt::AlignCenter, name);
+        painter->drawText(label, Qt::AlignVCenter | Qt::AlignLeft, name);
         painter->restore();
     }
 };
@@ -164,9 +97,9 @@ public:
 } // namespace
 
 KisExBrushStrip::KisExBrushStrip(QWidget *parent)
-    : QDockWidget(i18nc("@title:window", "KritaEX Brushes"), parent)
+    : QDockWidget(i18nc("@title:window", "Brushes"), parent)
 {
-    setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea);
+    setAllowedAreas(Qt::RightDockWidgetArea | Qt::LeftDockWidgetArea);
     setEnabled(false);
 }
 
@@ -180,10 +113,9 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
 {
     auto *bar = new QWidget(parent);
     bar->setObjectName(QStringLiteral("KritaExBrushControls"));
-    auto *layout = new QHBoxLayout(bar);
+    auto *layout = new QVBoxLayout(bar);
     layout->setContentsMargins(0, 2, 0, 1);
     layout->setSpacing(6);
-    layout->addStretch();
 
     m_size = new KisDoubleSliderSpinBox(bar);
     m_size->setObjectName(QStringLiteral("KritaExBrushSize"));
@@ -195,7 +127,7 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     m_size->setSingleStep(1.0);
     m_size->setBlockUpdateSignalOnDrag(false);
     m_size->setFocusPolicy(Qt::StrongFocus);
-    m_size->setMaximumWidth(180);
+    m_size->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     layout->addWidget(m_size, 1);
     connect(m_size, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double size) {
         auto *resources = brushResources();
@@ -213,7 +145,7 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     m_opacity->setSingleStep(5.0);
     m_opacity->setBlockUpdateSignalOnDrag(false);
     m_opacity->setFocusPolicy(Qt::StrongFocus);
-    m_opacity->setMaximumWidth(150);
+    m_opacity->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     layout->addWidget(m_opacity, 1);
     connect(m_opacity, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double opacity) {
         auto *resources = brushResources();
@@ -229,16 +161,18 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     m_corrector->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_corrector->setCheckable(true);
     m_corrector->setFocusPolicy(Qt::StrongFocus);
-    layout->addWidget(m_corrector);
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(4);
+    buttons->addWidget(m_corrector, 1);
 
     m_brushSettingsToggle = new QToolButton(bar);
     m_brushSettingsToggle->setObjectName(QStringLiteral("KritaExBrushSettingsToggle"));
-    m_brushSettingsToggle->setText(i18n("Brush Settings"));
-    m_brushSettingsToggle->setToolTip(i18n("Show flow, a test stroke area and advanced brush options."));
+    m_brushSettingsToggle->setText(i18n("More"));
+    m_brushSettingsToggle->setToolTip(i18n("Show flow and brush engine settings."));
     m_brushSettingsToggle->setCheckable(true);
     m_brushSettingsToggle->setFocusPolicy(Qt::StrongFocus);
-    layout->addWidget(m_brushSettingsToggle);
-    layout->addStretch();
+    buttons->addWidget(m_brushSettingsToggle);
+    layout->addLayout(buttons);
 
     connect(m_corrector, &QToolButton::clicked, this, [this](bool checked) {
         bindCorrectorToActiveTool();
@@ -256,55 +190,9 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
 QWidget *KisExBrushStrip::buildBrushSettings(QWidget *parent)
 {
     auto *panel = new QWidget(parent);
-    panel->setObjectName(QStringLiteral("KritaExBrushSettings"));
-    panel->setAttribute(Qt::WA_StyledBackground);
-    panel->setStyleSheet(QStringLiteral(R"(
-        QWidget#KritaExBrushSettings {
-            background: palette(window);
-            border: 1px solid palette(mid);
-            border-radius: 9px;
-        }
-        QLabel#KritaExBrushSettingsPreset { font-weight: bold; }
-        QToolButton#KritaExBrushEngineSettings {
-            border: 1px solid palette(mid);
-            border-radius: 6px;
-            padding: 4px 7px;
-        }
-        QToolButton#KritaExBrushEngineSettings:hover { border-color: palette(highlight); }
-    )"));
-    auto *layout = new QHBoxLayout(panel);
-    layout->setContentsMargins(11, 8, 11, 8);
-    layout->setSpacing(14);
-
-    auto *controls = new QVBoxLayout();
-    controls->setSpacing(3);
-    layout->addLayout(controls, 2);
-    auto *preset = new QLabel(panel);
-    preset->setObjectName(QStringLiteral("KritaExBrushSettingsPreset"));
-    preset->setTextFormat(Qt::PlainText);
-    preset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    controls->addWidget(preset);
-
-    const auto addAdjustment = [&](KisDoubleSliderSpinBox *compact, const QString &id,
-                                   const QString &prefix, const QString &suffix, double low, double high,
-                                   double step, int decimals) {
-        auto *slider = new KisDoubleSliderSpinBox(panel);
-        slider->setObjectName(id);
-        slider->setAccessibleName(compact->accessibleName());
-        slider->setPrefix(prefix);
-        slider->setSuffix(suffix);
-        slider->setRange(low, high, decimals);
-        slider->setSingleStep(step);
-        slider->setFocusPolicy(Qt::StrongFocus);
-        slider->setBlockUpdateSignalOnDrag(false);
-        controls->addWidget(slider);
-        connect(slider, qOverload<double>(&QDoubleSpinBox::valueChanged), compact, &QDoubleSpinBox::setValue);
-        return slider;
-    };
-    addAdjustment(m_size, QStringLiteral("KritaExBrushSettingsSize"), i18n("Size: "), i18n(" px"),
-                  0.01, KisImageConfig(true).maxBrushSize(), 1.0, 2)->setExponentRatio(3.0);
-    addAdjustment(m_opacity, QStringLiteral("KritaExBrushSettingsOpacity"), i18n("Opacity: "),
-                  i18nc("@label percent unit", "%"), 0.0, 100.0, 5.0, 1);
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(3);
     m_flow = new KisDoubleSliderSpinBox(panel);
     m_flow->setObjectName(QStringLiteral("KritaExBrushFlow"));
     m_flow->setAccessibleName(i18n("Brush flow"));
@@ -312,69 +200,23 @@ QWidget *KisExBrushStrip::buildBrushSettings(QWidget *parent)
     m_flow->setSuffix(i18nc("@label percent unit", "%"));
     m_flow->setRange(0.0, 100.0, 1);
     m_flow->setSingleStep(5.0);
-    controls->addWidget(m_flow);
+    layout->addWidget(m_flow);
     connect(m_flow, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double value) {
         auto *resources = brushResources();
-        if (resources && resources->currentPreset()) {
-            resources->setFlow(value / 100.0);
-        }
+        if (resources && resources->currentPreset()) resources->setFlow(value / 100.0);
     });
     auto *advanced = new QToolButton(panel);
     advanced->setObjectName(QStringLiteral("KritaExBrushEngineSettings"));
-    advanced->setText(i18n("Engine Settings…"));
-    advanced->setToolTip(i18n("Open the current brush engine's settings and supported pressure and texture options."));
-    controls->addWidget(advanced, 0, Qt::AlignLeft);
+    advanced->setText(i18n("Edit Brush…"));
+    layout->addWidget(advanced);
     connect(advanced, &QToolButton::clicked, this, [this] {
         auto *view = m_canvas ? m_canvas->viewManager() : nullptr;
         auto *box = view ? view->paintOpBox() : nullptr;
         if (box && brushResources()) box->togglePresetEditor();
     });
-    controls->addStretch();
-
-    auto *preview = new QVBoxLayout();
-    preview->setSpacing(4);
-    layout->addLayout(preview, 3);
-    m_previewHost = new QWidget(panel);
-    auto *previewLayout = new QVBoxLayout(m_previewHost);
-    previewLayout->setContentsMargins(0, 0, 0, 0);
-    m_previewHost->hide();
-    preview->addWidget(m_previewHost);
-    m_clearPreview = new QToolButton(panel);
-    m_clearPreview->setObjectName(QStringLiteral("KritaExBrushClearTestArea"));
-    m_clearPreview->setText(i18n("Clear Test Area"));
-    m_clearPreview->hide();
-    preview->addWidget(m_clearPreview, 0, Qt::AlignRight);
-    preview->addStretch();
-    connect(m_clearPreview, &QToolButton::clicked, this, [this] {
-        if (m_brushPreview) m_brushPreview->fillDefault();
-    });
     panel->hide();
-    connect(m_brushSettingsToggle, &QToolButton::toggled, this, [this](bool expanded) {
-        m_brushSettings->setVisible(expanded);
-        if (expanded) updateBrushPreview();
-    });
+    connect(m_brushSettingsToggle, &QToolButton::toggled, panel, &QWidget::setVisible);
     return panel;
-}
-
-void KisExBrushStrip::updateBrushPreview()
-{
-    if (!m_brushSettingsToggle || !m_brushSettingsToggle->isChecked()) return;
-    auto *resources = brushResources();
-    auto *view = m_canvas ? m_canvas->viewManager() : nullptr;
-    auto *box = view ? view->paintOpBox() : nullptr;
-    const bool supported = resources && resources->currentPreset() && box && box->supportsCompactBrushPreview();
-    if (supported && !m_brushPreview) {
-        m_brushPreview = new KisScratchPad(m_previewHost);
-        m_brushPreview->setObjectName(QStringLiteral("KritaExBrushTestArea"));
-        m_brushPreview->setAccessibleName(i18n("Brush test area"));
-        m_brushPreview->setMinimumHeight(72);
-        m_brushPreview->setMaximumHeight(96);
-        m_previewHost->layout()->addWidget(m_brushPreview);
-        m_brushPreview->setupScratchPad(resources, Qt::white);
-        m_brushPreview->setCanvasZoomLink(false);
-    }
-    m_previewHost->setVisible(supported);
-    m_clearPreview->setVisible(supported);
 }
 
 KisCanvasResourceProvider *KisExBrushStrip::brushResources() const
@@ -393,24 +235,6 @@ void KisExBrushStrip::syncBrushControls()
     m_size->setEnabled(hasPreset);
     m_opacity->setEnabled(hasPreset);
     m_flow->setEnabled(hasPreset);
-    const auto syncDetail = [this, hasPreset](const QString &id, qreal value) {
-        if (!m_brushSettings) return;
-        auto *slider = m_brushSettings->findChild<KisDoubleSliderSpinBox *>(id);
-        if (!slider) return;
-        slider->setEnabled(hasPreset);
-        const QSignalBlocker block(slider);
-        if (hasPreset && qIsFinite(value)) slider->setValue(value);
-    };
-    syncDetail(QStringLiteral("KritaExBrushSettingsSize"), hasPreset ? resources->size() : 0);
-    syncDetail(QStringLiteral("KritaExBrushSettingsOpacity"), hasPreset ? resources->opacity() * 100.0 : 0);
-    if (m_brushSettings) {
-        auto *label = m_brushSettings->findChild<QLabel *>(QStringLiteral("KritaExBrushSettingsPreset"));
-        if (label) {
-            const QString title = hasPreset ? resources->currentPreset()->name() : i18n("No brush selected");
-            label->setText(title);
-            label->setToolTip(title);
-        }
-    }
     if (!hasPreset) return;
 
     // Edits from shortcuts, the ordinary toolbar or a new preset must not feed back into the provider.
@@ -464,193 +288,78 @@ void KisExBrushStrip::syncCorrector()
 void KisExBrushStrip::buildStrip()
 {
     auto *container = new QWidget(this);
-    // Fit the visible controls instead of letting the dock reserve unused
-    // vertical space. The hint grows again when brush settings are opened.
-    container->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    container->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *layout = new QVBoxLayout(container);
-    layout->setSpacing(3);
-    auto *brushHeader = new QHBoxLayout;
-    brushHeader->setSpacing(6);
-    brushHeader->addWidget(buildBrushControls(container), 1);
-    layout->addLayout(brushHeader);
+    layout->setContentsMargins(8, 5, 8, 6);
+    layout->setSpacing(5);
+    layout->addWidget(buildBrushControls(container));
     m_brushSettings = buildBrushSettings(container);
     layout->addWidget(m_brushSettings);
 
     m_presets = new KisTagFilterResourceProxyModel(ResourceType::PaintOpPresets, container);
     m_presets->setFilterInCurrentTag(true);
     m_tags = new KisTagModel(ResourceType::PaintOpPresets, container);
-
-    auto *carriage = new QWidget(container);
-    auto *carriageLayout = new QVBoxLayout(carriage);
-    carriageLayout->setContentsMargins(0, 0, 0, 0);
-    carriageLayout->setSpacing(3);
-
-    auto *toggle = new QToolButton(container);
-    toggle->setObjectName(QStringLiteral("KritaExBrushCarouselToggle"));
-    toggle->setAutoRaise(true);
-    toggle->setFocusPolicy(Qt::TabFocus);
-    toggle->setMinimumSize(30, 26);
-    brushHeader->addWidget(toggle, 0, Qt::AlignVCenter);
-    layout->addWidget(carriage);
-    const auto setCollapsed = [carriage, toggle](bool collapsed) {
-        const bool moveFocus = collapsed && carriage->isAncestorOf(QApplication::focusWidget());
-        carriage->setVisible(!collapsed);
-        toggle->setArrowType(collapsed ? Qt::UpArrow : Qt::DownArrow);
-        const QString label = collapsed ? i18n("Show brush carousel") : i18n("Hide brush carousel");
-        toggle->setAccessibleName(label);
-        toggle->setToolTip(label);
-        if (moveFocus) {
-            toggle->setFocus(Qt::OtherFocusReason);
-        }
-    };
-    setCollapsed(KisConfig(true).readEntry("KritaEXCompactBrushCarouselCollapsed", true));
-    connect(toggle, &QToolButton::clicked, this, [carriage, setCollapsed] {
-        const bool collapsed = !carriage->isHidden();
-        setCollapsed(collapsed);
-        KisConfig(false).writeEntry("KritaEXCompactBrushCarouselCollapsed", collapsed);
-    });
-
-    auto *controls = new QHBoxLayout;
-    auto *tabs = new BrushCategoryTabs(carriage);
-    tabs->setExpanding(false);
-    tabs->setUsesScrollButtons(true);
-    tabs->setAccessibleName(i18n("Brush categories"));
-    const auto tab = [tabs](const QString &title, const QString &url) {
-        tabs->setTabData(tabs->addTab(title), url);
-    };
-    tab(i18nc("@title:tab", "All"), QString());
-    tab(i18nc("@title:tab", "Favorites"), QStringLiteral("★ My Favorites"));
-    tab(i18nc("@title:tab", "Basics"), QStringLiteral("Krita EX Essentials"));
-    tab(i18nc("@title:tab", "Sketch"), QStringLiteral("Sketch"));
-    tab(i18nc("@title:tab", "Line Art"), QStringLiteral("Ink"));
-    tab(i18nc("@title:tab", "Painting"), QStringLiteral("Paint"));
-    tab(i18nc("@title:tab", "Textures"), QStringLiteral("Textures"));
-    tab(i18nc("@title:tab", "Effects"), QStringLiteral("FX"));
-    controls->addWidget(tabs, 1);
-
-    auto *custom = new QToolButton(carriage);
-    custom->setText(i18n("Custom"));
-    custom->setPopupMode(QToolButton::InstantPopup);
-    auto *tagMenu = new QMenu(custom);
-    custom->setMenu(tagMenu);
-    controls->addWidget(custom);
-
-    auto *search = new QLineEdit(carriage);
+    auto *categories = new QComboBox(container);
+    categories->setObjectName(QStringLiteral("KritaExBrushCategories"));
+    categories->setAccessibleName(i18n("Brush categories"));
+    categories->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    categories->setMinimumContentsLength(9);
+    layout->addWidget(categories);
+    auto *search = new QLineEdit(container);
     search->setObjectName(QStringLiteral("KritaExBrushSearch"));
     search->setPlaceholderText(i18n("Search brushes"));
     search->setAccessibleName(i18n("Search brushes"));
     search->setClearButtonEnabled(true);
-    search->setMaximumWidth(142);
-    search->setMinimumWidth(64);
-    controls->addWidget(search);
-    carriageLayout->addLayout(controls);
+    layout->addWidget(search);
 
-    m_empty = new QLabel(i18n("No brushes match this filter."), carriage);
+    m_empty = new QLabel(i18n("No brushes match this filter."), container);
+    m_empty->setWordWrap(true);
     m_empty->setAlignment(Qt::AlignCenter);
-    carriageLayout->addWidget(m_empty);
+    layout->addWidget(m_empty);
 
-    auto *row = new QHBoxLayout;
-    m_view = new StripView(carriage);
+    m_view = new QListView(container);
     m_view->setObjectName(QStringLiteral("KritaExBrushCards"));
     m_view->setAccessibleName(i18n("Brush presets"));
     m_view->setModel(m_presets);
     m_view->setModelColumn(KisAbstractResourceModel::Name);
     m_view->setItemDelegate(new PresetCard(m_view));
-    m_view->setViewMode(QListView::IconMode);
-    m_view->setFlow(QListView::LeftToRight);
-    m_view->setWrapping(false);
+    m_view->setViewMode(QListView::ListMode);
     m_view->setMovement(QListView::Static);
-    m_view->setLayoutMode(QListView::Batched);
-    m_view->setBatchSize(48);
-    m_view->setGridSize(QSize(108, 78));
     m_view->setUniformItemSizes(true);
     m_view->setMouseTracking(true);
-    m_view->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_view->setMinimumHeight(84);
-    m_view->setMaximumHeight(96);
+    m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_view->setMinimumSize(120, 52);
+    m_view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    layout->addWidget(m_view, 1);
 
-    const auto addArrow = [this, carriage, row](Qt::ArrowType arrow, const QString &name) {
-        auto *button = new QToolButton(carriage);
-        button->setArrowType(arrow);
-        button->setAccessibleName(name);
-        button->setToolTip(name);
-        auto *scrollbar = m_view->horizontalScrollBar();
-        const int direction = arrow == Qt::LeftArrow ? -1 : 1;
-        const auto updateEnabled = [button, scrollbar, direction] {
-            button->setEnabled(direction < 0 ? scrollbar->value() > scrollbar->minimum()
-                                              : scrollbar->value() < scrollbar->maximum());
-        };
-        connect(scrollbar, &QScrollBar::valueChanged, button, updateEnabled);
-        connect(scrollbar, &QScrollBar::rangeChanged, button, updateEnabled);
-        connect(button, &QToolButton::clicked, this, [scrollbar, direction] {
-            scrollbar->setValue(scrollbar->value() + direction * qMax(108, scrollbar->pageStep()));
-        });
-        updateEnabled();
-        row->addWidget(button);
-    };
-    addArrow(Qt::LeftArrow, i18n("Previous brushes"));
-    row->addWidget(m_view, 1);
-    addArrow(Qt::RightArrow, i18n("Next brushes"));
-    carriageLayout->addLayout(row);
-
-    const auto setTabFilter = [this, tabs, custom] {
-        custom->setText(i18n("Custom"));
-        const QString url = tabs->tabData(tabs->currentIndex()).toString();
+    const auto filter = [this, categories] {
+        const auto url = categories->currentData().toString();
         m_presets->setTagFilter(url.isEmpty() ? KisTagSP() : m_tags->tagForUrl(url));
-        m_view->horizontalScrollBar()->setValue(0);
+        m_view->scrollToTop();
     };
-    connect(tabs, &QTabBar::currentChanged, this, setTabFilter);
-    connect(tabs, &QTabBar::tabBarClicked, this, [tabs, custom, setTabFilter](int row) {
-        if (row == tabs->currentIndex() && custom->text() != i18n("Custom")) setTabFilter();
-    });
-    const auto refreshTags = [this, tabs] {
-        for (int row = 1; row < tabs->count(); ++row) {
-            const auto tag = m_tags->tagForUrl(tabs->tabData(row).toString());
-            tabs->setTabEnabled(row, tag && tag->valid() && tag->active());
+    const auto refreshTags = [this, categories, filter] {
+        const QString previous = categories->currentData().toString();
+        {
+            const QSignalBlocker blocker(categories);
+            categories->clear();
+            categories->addItem(i18n("All Brushes"), QString());
+            for (int row = 0; row < m_tags->rowCount(); ++row) {
+                const auto tag = m_tags->tagForIndex(m_tags->index(row, 0));
+                if (!tag || !tag->valid() || !tag->active() || tag->id() < 0) continue;
+                categories->addItem(tag->name(), tag->url());
+            }
+            categories->setCurrentIndex(qMax(0, categories->findData(previous)));
         }
+        filter();
     };
+    connect(categories, qOverload<int>(&QComboBox::currentIndexChanged), this, filter);
     connect(m_tags, &QAbstractItemModel::modelReset, this, refreshTags);
     connect(m_tags, &QAbstractItemModel::rowsInserted, this, refreshTags);
     connect(m_tags, &QAbstractItemModel::rowsRemoved, this, refreshTags);
     connect(m_tags, &QAbstractItemModel::dataChanged, this, refreshTags);
     refreshTags();
-
-    connect(tagMenu, &QMenu::aboutToShow, this, [this, tabs, tagMenu, custom] {
-        tagMenu->clear();
-        for (int row = 0; row < m_tags->rowCount(); ++row) {
-            const auto tag = m_tags->tagForIndex(m_tags->index(row, 0));
-            if (!tag || !tag->valid() || !tag->active() || tag->id() < 0) continue;
-            const QString url = tag->url();
-            bool categoryTab = false;
-            for (int i = 1; i < tabs->count(); ++i) {
-                if (tabs->tabData(i).toString() == url) {
-                    categoryTab = true;
-                    break;
-                }
-            }
-            if (categoryTab) continue;
-            QAction *action = tagMenu->addAction(tag->name());
-            connect(action, &QAction::triggered, this, [this, custom, url] {
-                const auto chosen = m_tags->tagForUrl(url);
-                if (chosen && chosen->valid() && chosen->active()) {
-                    custom->setText(i18n("Custom: %1", custom->fontMetrics().elidedText(chosen->name(), Qt::ElideRight, 92)));
-                    m_presets->setTagFilter(chosen);
-                    m_view->horizontalScrollBar()->setValue(0);
-                }
-            });
-        }
-        if (tagMenu->isEmpty()) {
-            tagMenu->addAction(i18n("No custom brush tags"))->setEnabled(false);
-        }
-        tagMenu->addSeparator();
-        connect(tagMenu->addAction(i18n("Show selected category")), &QAction::triggered, this, [this, custom, tabs] {
-            custom->setText(i18n("Custom"));
-            const QString url = tabs->tabData(tabs->currentIndex()).toString();
-            m_presets->setTagFilter(url.isEmpty() ? KisTagSP() : m_tags->tagForUrl(url));
-        });
-    });
 
     connect(search, &QLineEdit::textChanged, m_presets, &KisTagFilterResourceProxyModel::setSearchText);
     const auto updateRows = [this] {
@@ -663,7 +372,6 @@ void KisExBrushStrip::buildStrip()
     connect(m_presets, &QAbstractItemModel::modelReset, this, updateRows);
     connect(m_view, &QListView::clicked, this, &KisExBrushStrip::selectPreset);
     connect(m_view, &QListView::activated, this, &KisExBrushStrip::selectPreset);
-
     setWidget(container);
     updateRows();
     syncBrushControls();
@@ -675,10 +383,6 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
     disconnect(m_presetConnection);
     disconnect(m_toolConnection);
     auto *nextCanvas = dynamic_cast<KisCanvas2 *>(canvas);
-    if (m_canvas != nextCanvas || !nextCanvas) {
-        delete m_brushPreview;
-        m_brushPreview = nullptr;
-    }
     m_canvas = nextCanvas;
     auto *manager = m_canvas ? m_canvas->resourceManager() : nullptr;
     setEnabled(manager != nullptr);
@@ -687,7 +391,6 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
                                      [this](int key, const QVariant &) {
             if (key == KoCanvasResource::CurrentPaintOpPreset) {
                 syncPreset();
-                updateBrushPreview();
             }
             if (key == KoCanvasResource::CurrentPaintOpPreset || key == KoCanvasResource::Size
                 || key == KoCanvasResource::Opacity || key == KoCanvasResource::Flow) {
@@ -703,7 +406,6 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
     syncPreset();
     syncBrushControls();
     bindCorrectorToActiveTool();
-    updateBrushPreview();
 }
 
 void KisExBrushStrip::unsetCanvas()

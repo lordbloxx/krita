@@ -482,6 +482,7 @@ private:
     void setMainWindowLayoutForCurrentMainWidget(int widgetIndex, bool widgetIndexChanged);
     bool applyExDrawingWorkspace();
     void scheduleExWindowRefresh();
+    void runExNativeUiSmoke(const QString &directory);
     void setExAnimationWorkspace(bool enabled);
     void applyCanvasThemePalette(const QPalette &palette);
     void adjustLayoutForWelcomePage();

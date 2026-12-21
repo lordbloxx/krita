@@ -215,7 +215,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     auto *brandIcon = new QLabel(content);
     brandIcon->setPixmap(QApplication::windowIcon().pixmap(48, 48));
     brandRow->addWidget(brandIcon);
-    auto *brand = new QLabel(QStringLiteral("Krita<span style='color:#f32732'>EX</span>"), content);
+    auto *brand = new QLabel(QStringLiteral("KritaEX"), content);
     brand->setObjectName(QStringLiteral("exProjectBrand"));
     brand->setTextFormat(Qt::RichText);
     brandRow->addWidget(brand);
@@ -635,25 +635,25 @@ void KisWelcomePageWidget::slotUpdateThemeColors()
     m_newFile->setIcon(actionOutline(true, foreground));
     m_openFile->setIcon(actionOutline(false, foreground));
     setStyleSheet(QStringLiteral(
-        "QWidget#KritaEXProjectPicker { background:#161616; color:#f5f5f5; }"
-        "QScrollArea#exProjectScroll, QScrollArea#exProjectScroll > QWidget > QWidget { background:#161616; border:none; }"
+        "QWidget#KritaEXProjectPicker { background:#202020; color:#f5f5f5; }"
+        "QScrollArea#exProjectScroll, QScrollArea#exProjectScroll > QWidget > QWidget { background:#202020; border:none; }"
         "QLabel { color:#eeeeee; }"
         "QLabel#exProjectBrand { font-size:36px; font-weight:700; }"
         "QLabel#exProjectHeading { font-size:20px; font-weight:600; }"
         "QLabel#exProjectSection, QLabel#exWelcomeRecentsTitle { font-size:16px; font-weight:600; }"
         "QFrame#exProjectPanel { background:#202020; border:1px solid #333333; border-radius:14px; }"
         "QToolButton#exDrawingMode, QToolButton#exAnimationMode { background:#222222; border:1px solid #393939; border-radius:16px; font-size:16px; font-weight:600; padding:6px 12px; }"
-        "QToolButton#exDrawingMode:checked, QToolButton#exAnimationMode:checked { background:#7d2025; border:2px solid #f32732; }"
-        "QToolButton#exDrawingMode:hover, QToolButton#exDrawingMode:focus, QToolButton#exAnimationMode:hover, QToolButton#exAnimationMode:focus { border:1px solid #f32732; }"
+        "QToolButton#exDrawingMode:checked, QToolButton#exAnimationMode:checked { background:#4b4b4b; border:2px solid #b0b0b0; }"
+        "QToolButton#exDrawingMode:hover, QToolButton#exDrawingMode:focus, QToolButton#exAnimationMode:hover, QToolButton#exAnimationMode:focus { border:1px solid #b0b0b0; }"
         "QLineEdit, QSpinBox { background:#292929; color:#ffffff; border:1px solid #3c3c3c; border-radius:8px; padding:4px 6px; }"
-        "QLineEdit:focus, QSpinBox:focus { border-color:#f32732; }"
+        "QLineEdit:focus, QSpinBox:focus { border-color:#b0b0b0; }"
         "QPushButton#exProjectPreset { text-align:left; color:#f5f5f5; background:transparent; border:1px solid transparent; border-radius:7px; padding:4px 7px; }"
-        "QPushButton#exProjectPreset:checked { background:#902028; border-color:#ad3039; }"
-        "QPushButton#exProjectPreset:hover, QPushButton#exProjectPreset:focus { border-color:#f32732; }"
+        "QPushButton#exProjectPreset:checked { background:#474747; border-color:#777777; }"
+        "QPushButton#exProjectPreset:hover, QPushButton#exProjectPreset:focus { border-color:#b0b0b0; }"
         "QToolButton#exWelcomeNew, QToolButton#exWelcomeOpen { border:1px solid #444444; border-radius:13px; font-size:15px; font-weight:600; padding:7px 12px; }"
-        "QToolButton#exWelcomeNew { background:#a42029; border-color:#a42029; }"
+        "QToolButton#exWelcomeNew { background:#525252; border-color:#525252; }"
         "QToolButton#exWelcomeOpen { background:#272727; }"
-        "QToolButton#exWelcomeNew:hover, QToolButton#exWelcomeOpen:hover, QToolButton#exWelcomeNew:focus, QToolButton#exWelcomeOpen:focus { border-color:#ff414c; }"
+        "QToolButton#exWelcomeNew:hover, QToolButton#exWelcomeOpen:hover, QToolButton#exWelcomeNew:focus, QToolButton#exWelcomeOpen:focus { border-color:#c2c2c2; }"
         "QFrame#exWelcomeRecents { border-top:1px solid #343434; }"
         "QLabel#exWelcomeEmpty { color:#b2b2b2; }"
         "QListView { background:transparent; color:#eeeeee; }"));
@@ -666,9 +666,9 @@ void KisWelcomePageWidget::slotUpdateThemeColors()
 void KisWelcomePageWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), QColor(QStringLiteral("#161616")));
+    painter.fillRect(rect(), QColor(QStringLiteral("#202020")));
     if (m_dropActive) {
-        painter.setPen(QPen(QColor(QStringLiteral("#f32732")), 2, Qt::DashLine));
+        painter.setPen(QPen(QColor(QStringLiteral("#b0b0b0")), 2, Qt::DashLine));
         painter.drawRoundedRect(QRectF(rect()).adjusted(6, 6, -6, -6), 10, 10);
     }
 }

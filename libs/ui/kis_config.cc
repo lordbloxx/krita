@@ -1098,7 +1098,8 @@ void KisConfig::setWidgetStyle(QString name)
 
 QString KisConfig::widgetStyle(bool defaultValue)
 {
-    return (defaultValue ? "" : m_cfg.readEntry("widgetStyle", ""));
+    Q_UNUSED(defaultValue);
+    return QStringLiteral("Fusion");
 }
 
 bool KisConfig::useOpenGLTextureBuffer(bool defaultValue) const
@@ -1415,7 +1416,7 @@ void KisConfig::setScrollingCheckers(bool sc) const
 
 QColor KisConfig::canvasBorderColor(bool defaultValue) const
 {
-    QColor color(QColor(190,190,190)); // Neutral offstage area, not the document background.
+    QColor color(QColor(166,166,166)); // Neutral offstage area, not the document background.
     return (defaultValue ? color : m_cfg.readEntry("canvasBorderColor", color));
 }
 
@@ -2577,7 +2578,8 @@ void KisConfig::setExportMimeType(const QString &defaultExportMimeType)
 
 bool KisConfig::toolOptionsInDocker(bool defaultValue) const
 {
-    return (defaultValue ? true : m_cfg.readEntry("ToolOptionsInDocker", true));
+    Q_UNUSED(defaultValue);
+    return true;
 }
 
 void KisConfig::setToolOptionsInDocker(bool inDocker)

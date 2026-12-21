@@ -29,6 +29,9 @@
 #include <QLabel>
 #include <QSignalBlocker>
 #include <QLayout>
+#include <QDir>
+#include <QListView>
+#include <QSpinBox>
 #include <QToolBar>
 #include <QToolButton>
 #include <QMdiArea>
@@ -293,8 +296,10 @@ public:
     KActionMenu *windowMenu {nullptr};
     KActionMenu *documentMenu {nullptr};
     QAction *exDocumentChromeAction {nullptr};
-    bool exMainToolbarHiddenForWelcome {false};
-    QByteArray beforeExAnimationWorkspace;
+    QAction *exReturnToCanvas {nullptr};
+    bool exAnimationVisible {false};
+    bool exUiSmokeStarted {false};
+    bool exRefreshPending {false};
     QAction *exAnimationWorkspace {nullptr};
     bool exDrawingWorkspacePending {false};
 
@@ -441,16 +446,16 @@ KisMainWindow::KisMainWindow(QUuid uuid)
 #endif
     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");
     // Migrate legacy layouts once, without resetting brushes, shortcuts or documents.
-    d->exDrawingWorkspacePending = d->windowStateConfig.readEntry("KritaEXCompactLayoutVersion", 0) < 2
+    d->exDrawingWorkspacePending = d->windowStateConfig.readEntry("KritaEXCompactLayoutVersion", 0) < 3
         || (!d->windowStateConfig.hasKey("State") && !d->windowStateConfig.hasKey("ko_geometry"));
     if (d->exDrawingWorkspacePending) {
         KisConfig stageConfig(false);
-        stageConfig.setCanvasBorderColor(QColor(190, 190, 190));
+        stageConfig.setCanvasBorderColor(QColor(166, 166, 166));
         stageConfig.setZoomMarginSize(24);
         stageConfig.setHideScrollbars(true);
     }
 
-    setStandardToolBarMenuEnabled(true);
+    setStandardToolBarMenuEnabled(true); // Internal action collection still owns the hidden toolbar menu.
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     setDockNestingEnabled(true);
 #ifdef Q_OS_WIN
@@ -483,7 +488,7 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     QDockWidget *toolbox = createDockWidget(&toolBoxFactory);
 
     KisConfig cfg(true);
-    if (cfg.toolOptionsInDocker()) {
+    { // Tool options remain available without a legacy toolbar.
         ToolDockerFactory toolDockerFactory;
         d->toolOptionsDocker = qobject_cast<KoToolDocker*>(createDockWidget(&toolDockerFactory));
         if (d->toolOptionsDocker) {
@@ -642,7 +647,8 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     KisPart::instance()->notifyMainWindowIsBeingCreated(this);
 
     // If we have customized the toolbars, load that first
-    setLocalXMLFile(KoResourcePaths::locateLocal("data", "krita5.xmlgui"));
+    // Avoid loading legacy customized toolbars and layouts; shortcuts retain their own configuration.
+    setLocalXMLFile(KoResourcePaths::locateLocal("data", "kritaex-v07.xmlgui"));
     setXMLFile(":/kxmlgui5/krita5.xmlgui");
 
     guiFactory()->addClient(this);
@@ -743,6 +749,7 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     }
 
     applyMainWindowSettings(d->windowStateConfig);
+    menuBar()->setMaximumHeight(0);
 }
 
 KisMainWindow::~KisMainWindow()
@@ -1126,10 +1133,10 @@ void KisMainWindow::customizeTabBar()
     QString closeButtonHoverColor;
     if (KisIconUtils::useDarkIcons()) {
         closeButtonImageUrl = QStringLiteral(":/dark_close-tab.svg");
-        closeButtonHoverColor = QStringLiteral("lightcoral");
+        closeButtonHoverColor = QStringLiteral("#777777");
     } else {
         closeButtonImageUrl = QStringLiteral(":/light_close-tab.svg");
-        closeButtonHoverColor = QStringLiteral("darkred");
+        closeButtonHoverColor = QStringLiteral("#777777");
     }
     QString tabStyleSheet = QStringLiteral(R"(
             QTabBar::close-button {
@@ -1141,7 +1148,7 @@ void KisMainWindow::customizeTabBar()
                 background-color: %2;
             }
             QTabBar::close-button:pressed {
-                background-color: red;
+                background-color: #555555;
             }
 
             QHeaderView::section {
@@ -1779,6 +1786,9 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
 {
     d->windowSizeDirty = true;
     KXmlGuiWindow::resizeEvent(e);
+#ifdef Q_OS_WIN
+    if (d->widgetStack && d->widgetStack->currentIndex() == 1) scheduleExWindowRefresh();
+#endif
 }
 
 
@@ -1819,6 +1829,11 @@ void KisMainWindow::showEvent(QShowEvent *event)
     KXmlGuiWindow::showEvent(event);
 #ifdef Q_OS_WIN
     scheduleExWindowRefresh();
+    const QString smokePath = qEnvironmentVariable("KRITAEX_NATIVE_UI_SMOKE");
+    if (!smokePath.isEmpty() && !d->exUiSmokeStarted) {
+        d->exUiSmokeStarted = true;
+        QTimer::singleShot(1500, this, [this, smokePath] { runExNativeUiSmoke(smokePath); });
+    }
 #endif
 }
 
@@ -1832,11 +1847,117 @@ void KisMainWindow::changeEvent(QEvent *event)
 #endif
 }
 
+// Opt-in installed-application regression check, used only by Windows CI.
+// Exercise the actual widgets, document creation and resource selection rather
+// than a mock UI. The output captures use the application's real widget tree.
+void KisMainWindow::runExNativeUiSmoke(const QString &directory)
+{
+    const auto fail = [](const QString &reason) {
+        qCritical().noquote() << "KritaEX native UI:" << reason;
+        QCoreApplication::exit(73);
+    };
+    const auto capture = [this, directory](const QString &name) {
+        const QPixmap shot = grab();
+        qInfo().noquote() << "KritaEX native UI capture" << name << size();
+        return !shot.isNull() && shot.save(QDir(directory).filePath(name + QStringLiteral(".png")));
+    };
+    const auto createProject = [this](bool animation) {
+        auto *mode = findChild<QToolButton *>(animation ? QStringLiteral("exAnimationMode") : QStringLiteral("exDrawingMode"));
+        auto *create = findChild<QToolButton *>(QStringLiteral("exWelcomeNew"));
+        auto *w = findChild<QSpinBox *>(QStringLiteral("exProjectWidth"));
+        auto *h = findChild<QSpinBox *>(QStringLiteral("exProjectHeight"));
+        if (!mode || !create || !w || !h || !create->isVisible() || !create->isEnabled()) return false;
+        mode->click();
+        w->setValue(640);
+        h->setValue(480);
+        create->click();
+        return true;
+    };
+    const auto validate = [this](bool animation) {
+        auto *brushes = findChild<QListView *>(QStringLiteral("KritaExBrushCards"));
+        auto *layers = dockWidget(QStringLiteral("KisLayerBox"));
+        auto *timeline = dockWidget(QStringLiteral("TimelineDocker"));
+        auto *corrector = findChild<QToolButton *>(QStringLiteral("KritaExCorrector"));
+        auto view = activeKisView();
+        if (!view || !view->canvasBase() || !view->canvasBase()->canvasWidget()) return false;
+        auto *stage = view->canvasBase()->canvasWidget();
+        qInfo() << "KritaEX native UI stage" << stage->size() << "animation" << animation
+                << "brush rows" << (brushes && brushes->model() ? brushes->model()->rowCount() : 0);
+        return stage->isVisible() && stage->width() >= 180 && stage->height() >= 120
+            && brushes && brushes->isVisible() && brushes->isEnabled()
+            && brushes->viewport()->height() >= 40 && brushes->model() && brushes->model()->rowCount() >= 2
+            && layers && layers->isVisible() && corrector && corrector->isVisible()
+            && timeline && timeline->isVisible() == animation;
+    };
+    if (!QDir().mkpath(directory) || d->widgetStack->currentIndex() != 0) {
+        fail(QStringLiteral("Project picker missing")); return;
+    }
+    const QColor panel = qApp->palette().color(QPalette::Window);
+    if (panel.red() != panel.green() || panel.green() != panel.blue() || panel.red() > 60) {
+        fail(QStringLiteral("Non-neutral dark palette")); return;
+    }
+    showNormal();
+    resize(qMin(1366, screen()->availableGeometry().width()), qMin(720, screen()->availableGeometry().height()));
+    QTimer::singleShot(500, this, [this, capture, createProject, validate, fail] {
+        if (!capture(QStringLiteral("home")) || !createProject(false)) {
+            fail(QStringLiteral("Could not capture home/create drawing")); return;
+        }
+        QTimer::singleShot(1800, this, [this, capture, createProject, validate, fail] {
+            if (!validate(false) || !capture(QStringLiteral("drawing"))) {
+                fail(QStringLiteral("Drawing panels or stage missing")); return;
+            }
+            auto *list = findChild<QListView *>(QStringLiteral("KritaExBrushCards"));
+            auto *resources = viewManager()->canvasResourceProvider();
+            const auto before = resources->currentPreset();
+            if (!before) { fail(QStringLiteral("No active brush")); return; }
+            bool switched = false;
+            const QModelIndex selected = list->currentIndex();
+            for (int row = 0; row < qMin(12, list->model()->rowCount()); ++row) {
+                const QModelIndex candidate = list->model()->index(row, list->modelColumn());
+                if (candidate == selected) continue;
+                // Invoke the same signal a click on a real visible row emits.
+                list->scrollTo(candidate);
+                list->setCurrentIndex(candidate);
+                QMetaObject::invokeMethod(list, "clicked", Qt::DirectConnection, Q_ARG(QModelIndex, candidate));
+                if (resources->currentPreset() && resources->currentPreset() != before) {
+                    switched = true;
+                    break;
+                }
+            }
+            if (!switched) { fail(QStringLiteral("Brush selection did not change the active preset")); return; }
+            qInfo() << "KritaEX native UI brush selection passed";
+            closeCurrentWindow();
+            QTimer::singleShot(800, this, [this, capture, createProject, validate, fail] {
+                if (!createProject(true)) {
+                    fail(QStringLiteral("Could not create an animation project")); return;
+                }
+                QTimer::singleShot(1800, this, [this, capture, validate, fail] {
+                    if (!validate(true) || !capture(QStringLiteral("animation"))) {
+                        fail(QStringLiteral("Animation panels or stage missing")); return;
+                    }
+                    showNormal();
+                    resize(qMin(1000, screen()->availableGeometry().width()), qMin(640, screen()->availableGeometry().height()));
+                    QTimer::singleShot(600, this, [this, capture, validate, fail] {
+                        if (!validate(true) || !capture(QStringLiteral("animation-small"))) {
+                            fail(QStringLiteral("Small window lost essential panels")); return;
+                        }
+                        qInfo() << "KritaEX native UI passed";
+                        QCoreApplication::exit(0);
+                    });
+                });
+            });
+        });
+    });
+}
+
 void KisMainWindow::scheduleExWindowRefresh()
 {
     // Run after Qt has completed the layout and exposed native child surfaces.
     // Do not minimize or recreate the window, or perform a synchronous paint.
+    if (d->exRefreshPending) return;
+    d->exRefreshPending = true;
     QTimer::singleShot(0, this, [this] {
+        d->exRefreshPending = false;
         if (!isVisible() || isMinimized()) return;
         if (layout()) layout()->activate();
         d->widgetStack->updateGeometry();
@@ -1860,13 +1981,7 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
     if (d->exDocumentChromeAction) {
         d->exDocumentChromeAction->setVisible(widgetIndex == 1);
     }
-    if (widgetIndex == 1 && d->exMainToolbarHiddenForWelcome) {
-        if (auto *toolbar = findChild<QToolBar *>(QStringLiteral("mainToolBar"))) {
-            toolbar->show();
-        }
-        d->exMainToolbarHiddenForWelcome = false;
-    }
-
+    if (d->exReturnToCanvas) d->exReturnToCanvas->setVisible(widgetIndex == 0 && viewCount() > 0);
     if (d->exAnimationWorkspace) {
         if (widgetIndex == 0) setExAnimationWorkspace(false);
         auto *timeline = dockWidget(QStringLiteral("TimelineDocker"));
@@ -1893,13 +2008,18 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
         adjustLayoutForWelcomePage();
     }
     else {
-        if (d->beforeExAnimationWorkspace.isEmpty()) setAutoSaveSettings(d->windowStateConfig, false);
+        resetAutoSaveSettings();
         if ((widgetIndexChanged || d->exDrawingWorkspacePending) && applyExDrawingWorkspace()) {
             d->exDrawingWorkspacePending = false;
-            d->windowStateConfig.writeEntry("KritaEXCompactLayoutVersion", 2);
+            d->windowStateConfig.writeEntry("KritaEXCompactLayoutVersion", 3);
             d->windowStateConfig.sync();
         }
-        statusBar()->setVisible(KisConfig(true).showStatusBar());
+        auto view = activeKisView();
+        if (view && view->document() && view->document()->image()) {
+            setExAnimationWorkspace(view->document()->image()->animationInterface()->hasAnimation());
+        }
+        statusBar()->hide();
+        scheduleExWindowRefresh();
     }
 
     QList<QAction *> actions = d->dockWidgetMenu->menu()->actions();
@@ -1921,17 +2041,10 @@ void KisMainWindow::adjustLayoutForWelcomePage()
     if (statusBar()) {
         statusBar()->hide();
     }
-    QList<QToolBar *> toolbars = findChildren<QToolBar *>();
+    QList<QToolBar *> toolbars = findChildren<QToolBar *>(QString(), Qt::FindDirectChildrenOnly);
     for (QToolBar *toolbar : toolbars) {
         if (toolbar->objectName() == QStringLiteral("KritaEXChrome")) continue;
-        if (toolbar->objectName() == QStringLiteral("mainToolBar")) {
-            if (d->exDocumentChromeAction && !toolbar->isHidden()) {
-                d->exMainToolbarHiddenForWelcome = true;
-                toolbar->hide();
-            }
-        } else {
-            toolbar->hide();
-        }
+        toolbar->hide();
     }
 }
 
@@ -2038,6 +2151,13 @@ void KisMainWindow::showWelcomeScreen(bool show)
 
 void KisMainWindow::slotFileNew()
 {
+#ifdef Q_OS_WIN
+    if (d->widgetStack && d->exDocumentChromeAction) {
+        showWelcomeScreen(true);
+        if (auto *field = findChild<QWidget *>(QStringLiteral("exProjectName"))) field->setFocus();
+        return;
+    }
+#endif
     KisDlgCreateNewDocument* dlg = new KisDlgCreateNewDocument(this);
     dlg->exec();
     dlg->deleteLater();
@@ -2180,7 +2300,7 @@ const KConfigGroup &KisMainWindow::windowStateConfig() const
 void KisMainWindow::saveWindowState(bool restoreNormalState)
 {
     // The animation layout is temporary; never overwrite the drawing profile with it.
-    if (!d->beforeExAnimationWorkspace.isEmpty()) return;
+    if (d->exAnimationVisible) return;
     // We don't need to save welcome page's layout
     if (d->widgetStack->currentIndex() == 0) {
         // TODO(sh_zam): We should still save position/geometry, right?
@@ -2701,6 +2821,8 @@ QDockWidget* KisMainWindow::createDockWidget(KoDockFactoryBase* factory)
         if (panelId == QLatin1String("ToolBox") ||
             panelId == QLatin1String("ColorSelectorNg") ||
             panelId == QLatin1String("KisLayerBox") ||
+            panelId == QLatin1String("KritaExBrushStrip") ||
+            panelId == QLatin1String("TimelineDocker") ||
             panelId == QLatin1String("PaletteDocker") ||
             panelId == QLatin1String("DigitalMixer")) {
             const QPointer<QDockWidget> panel(dockWidget);
@@ -2711,8 +2833,7 @@ QDockWidget* KisMainWindow::createDockWidget(KoDockFactoryBase* factory)
                 // widgets retain their own styles and editing behavior.
                 const QPalette palette = qApp->palette();
                 const QColor base = palette.color(QPalette::Window);
-                const QColor accent = palette.color(QPalette::Highlight);
-                const QColor outline = KisPaintingTweaks::blendColors(base, accent, 0.69);
+                const QColor outline(65, 65, 65);
                 const QString sheet = originalStyle + QStringLiteral(R"(
                     QDockWidget#%1 {
                         background-color: %2;
@@ -2947,129 +3068,85 @@ void KisMainWindow::windowFocused()
 void KisMainWindow::setExAnimationWorkspace(bool enabled)
 {
     if (!d->exAnimationWorkspace) return;
-
-    if (!enabled) {
-        if (!d->beforeExAnimationWorkspace.isEmpty()) {
-            const QByteArray animationState = saveState();
-            const QByteArray drawingState = d->beforeExAnimationWorkspace;
-            // Enabling KDE autosave also applies the saved on-disk layout
-            // immediately. Do it before restoring the newer drawing state.
-            const bool usesDrawingAutosave = d->widgetStack && d->widgetStack->currentIndex() == 1;
-            if (usesDrawingAutosave) {
-                setAutoSaveSettings(d->windowStateConfig, false);
-            }
-            if (!KXmlGuiWindow::restoreState(drawingState)) {
-                if (usesDrawingAutosave) resetAutoSaveSettings();
-                KXmlGuiWindow::restoreState(animationState);
-                d->exAnimationWorkspace->setChecked(true);
-                return;
-            }
-            d->beforeExAnimationWorkspace.clear();
-        }
-        d->exAnimationWorkspace->setChecked(false);
-        return;
-    }
-
-    if (!d->beforeExAnimationWorkspace.isEmpty()) return;
     auto *timeline = dockWidget(QStringLiteral("TimelineDocker"));
-    if (!d->widgetStack || d->widgetStack->currentIndex() != 1 || !timeline
-        || !timeline->isAreaAllowed(Qt::BottomDockWidgetArea)) {
-        d->exAnimationWorkspace->setChecked(false);
-        return;
+    if (!timeline || !d->widgetStack || d->widgetStack->currentIndex() != 1) enabled = false;
+    d->exAnimationVisible = enabled;
+    d->exAnimationWorkspace->setChecked(enabled);
+    if (!timeline) return;
+    if (enabled) {
+        // Only the timeline changes between the two modes. Never restore old dock states.
+        if (dockWidgetArea(timeline) != Qt::BottomDockWidgetArea || timeline->isFloating()) {
+            timeline->setFloating(false);
+            removeDockWidget(timeline);
+            addDockWidget(Qt::BottomDockWidgetArea, timeline);
+        }
+        timeline->show();
+        resizeDocks({timeline}, {qBound(120, height() / 4, 180)}, Qt::Vertical);
+    } else {
+        timeline->hide();
     }
-
-    // Save and restore only Qt layout state: no document, animation, or brush resource is replaced.
-    d->beforeExAnimationWorkspace = saveState();
-    resetAutoSaveSettings();
-
-    const auto placeDock = [this](QDockWidget *dock, Qt::DockWidgetArea area) {
-        dock->setFloating(false);
-        removeDockWidget(dock);
-        addDockWidget(area, dock);
-        dock->show();
-    };
-    placeDock(timeline, Qt::BottomDockWidgetArea);
-    timeline->raise();
-    // A real animation timeline, not a tab hidden behind brush presets.
-    resizeDocks({timeline}, {qBound(128, height() / 4, 205)}, Qt::Vertical);
-    // Onion-skin configuration remains available on demand via Dockers.
-    d->exAnimationWorkspace->setChecked(true);
+    scheduleExWindowRefresh();
 }
 
 bool KisMainWindow::applyExDrawingWorkspace()
 {
-    setExAnimationWorkspace(false);
+    if (QAction *only = actionCollection()->action(QStringLiteral("view_show_canvas_only"))) {
+        if (only->isChecked()) only->setChecked(false);
+    }
     auto *tools = dockWidget(QStringLiteral("ToolBox"));
-    auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"));
+    auto *brushes = dockWidget(QStringLiteral("KritaExBrushStrip"));
     auto *layers = dockWidget(QStringLiteral("KisLayerBox"));
-    auto *presets = dockWidget(QStringLiteral("KritaExBrushStrip"));
+    // If a specific plugin is missing, retain the remaining working UI rather than
+    // aborting the entire layout. The ordinary preset docker is a recovery path.
+    if (!brushes) brushes = dockWidget(QStringLiteral("PresetDocker"));
+    if (!tools || !brushes || !layers) qWarning() << "KritaEX: an essential panel is missing";
 
-    if (!tools || !colors || !layers || !presets ||
-        !tools->isAreaAllowed(Qt::LeftDockWidgetArea) ||
-        !colors->isAreaAllowed(Qt::RightDockWidgetArea) ||
-        !layers->isAreaAllowed(Qt::RightDockWidgetArea) ||
-        !presets->isAreaAllowed(Qt::TopDockWidgetArea)) {
-        return false; // Missing plugins must not leave a partially changed workspace.
-    }
-
-    // The drawing concept keeps the stage unobstructed. Only the essential
-    // tool rail, compact brush controls and layers are visible by default.
-    // Other functional dockers remain accessible from the application menu.
+    setExAnimationWorkspace(false);
     for (QDockWidget *dock : dockWidgets()) {
-        if (dock && dock != tools && dock != layers && dock != presets) {
-            dock->hide();
-        }
+        if (dock) dock->hide();
     }
-
-    const auto placeDock = [this](QDockWidget *dock, Qt::DockWidgetArea area) {
+    const auto place = [this](QDockWidget *dock, Qt::DockWidgetArea area) {
+        if (!dock) return;
         dock->setFloating(false);
         removeDockWidget(dock);
+        dock->setAllowedAreas(area);
         addDockWidget(area, dock);
+        dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
         dock->show();
+        dock->raise();
     };
-    placeDock(tools, Qt::LeftDockWidgetArea);
-    placeDock(colors, Qt::RightDockWidgetArea);
-    placeDock(layers, Qt::RightDockWidgetArea);
-    splitDockWidget(colors, layers, Qt::Vertical);
-    colors->hide();
-    placeDock(presets, Qt::TopDockWidgetArea);
-    // Keep the tool buttons and the brush controls without redundant headers.
-    setDockerTitleBarVisible(tools, false);
-    setDockerTitleBarVisible(presets, false);
-    setDockerTitleBarVisible(layers, true);
-    const QString toolStyle = QStringLiteral(
-        "QDockWidget#ToolBox { background:#191919; border:0; }"
-        "QDockWidget#ToolBox QToolButton { border:1px solid transparent; border-radius:7px; padding:2px; }"
-        "QDockWidget#ToolBox QToolButton:checked { background:#98242a; border-color:#b92a32; }"
-        "QDockWidget#ToolBox QToolButton:hover { border-color:#e0353e; }");
-    if (tools->styleSheet() != toolStyle) tools->setStyleSheet(toolStyle);
-    resizeDocks({layers}, {qBound(190, width() / 5, 260)}, Qt::Horizontal);
-    // Request a narrow starting width; Qt still enforces the dock's minimum
-    // and leaves it freely resizable, including when all tools are expanded.
-    const KConfigGroup toolBoxConfig(KSharedConfig::openConfig(), "KoToolBox");
-    if (!toolBoxConfig.readEntry("KritaEXShowAllTools", false)) {
-        resizeDocks({tools}, {qMax(40, tools->minimumSizeHint().width())}, Qt::Horizontal);
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+    place(tools, Qt::LeftDockWidgetArea);
+    place(brushes, Qt::RightDockWidgetArea);
+    place(layers, Qt::RightDockWidgetArea);
+    if (brushes && layers) splitDockWidget(brushes, layers, Qt::Vertical);
+    if (tools) {
+        setDockerTitleBarVisible(tools, false);
+        tools->setStyleSheet(QStringLiteral(
+            "QDockWidget#ToolBox { background:#202020; border:0; }"
+            "QDockWidget#ToolBox QToolButton { border:1px solid transparent; border-radius:5px; padding:2px; }"
+            "QDockWidget#ToolBox QToolButton:checked { background:#555555; border-color:#777777; }"
+            "QDockWidget#ToolBox QToolButton:hover { background:#383838; border-color:#777777; }"));
+        resizeDocks({tools}, {qMax(44, tools->minimumSizeHint().width())}, Qt::Horizontal);
     }
-#ifdef Q_OS_WIN
-    if (d->exDocumentChromeAction) {
-        // EX has its own document actions and brush controls. Avoid stacking the
-        // stock toolbar on top, but keep it available through Settings > Toolbars
-        // and as part of the saved layout when leaving this workspace.
-        for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff"}) {
-            if (auto *legacy = findChild<QToolBar *>(QString::fromLatin1(name))) {
-                legacy->hide();
-                if (QAction *toggle = actionCollection()->action(legacy->objectName())) {
-                    const QSignalBlocker blocker(toggle);
-                    toggle->setChecked(false);
-                }
+    if (brushes) setDockerTitleBarVisible(brushes, true);
+    if (layers) setDockerTitleBarVisible(layers, true);
+    if (brushes && layers) {
+        resizeDocks({brushes}, {qBound(220, width() / 5, 280)}, Qt::Horizontal);
+        resizeDocks({brushes, layers}, {qMax(210, height() / 2), qMax(140, height() / 3)}, Qt::Vertical);
+    }
+    // Avoid restoring the old, wide XMLGUI toolbars from migration profiles.
+    for (const char *name : {"mainToolBar", "editToolBar", "BrushesAndStuff"}) {
+        if (auto *legacy = findChild<QToolBar *>(QString::fromLatin1(name))) {
+            legacy->hide();
+            if (QAction *toggle = actionCollection()->action(legacy->objectName())) {
+                const QSignalBlocker blocker(toggle);
+                toggle->setChecked(false);
             }
         }
-        // The brush strip is collapsed on a new/migrated profile; it can
-        // expand on demand without occupying the animation timeline area.
-        resizeDocks({presets}, {qMax(40, presets->minimumSizeHint().height())}, Qt::Vertical);
     }
-#endif
-    return true;
+    return tools && brushes && layers;
 }
 
 void KisMainWindow::updateWindowMenu()
@@ -3539,11 +3616,7 @@ void KisMainWindow::installKritaExChrome()
     // resizing, minimize/maximize and close. The strip below is client UI.
     auto *bar = menuBar();
     bar->setNativeMenuBar(false);
-    const KConfigGroup ui(KSharedConfig::openConfig(), "KritaEX UI");
-    const auto showClassicMenus = [bar](bool visible) {
-        bar->setMaximumHeight(visible ? QWIDGETSIZE_MAX : 0);
-    };
-    showClassicMenus(ui.readEntry("ClassicMenuBar", false));
+    bar->setMaximumHeight(0);
 
     auto *chrome = new QToolBar(i18nc("@title:window", "KritaEX"), this);
     chrome->setObjectName(QStringLiteral("KritaEXChrome"));
@@ -3552,30 +3625,14 @@ void KisMainWindow::installKritaExChrome()
     chrome->setAllowedAreas(Qt::TopToolBarArea);
     chrome->toggleViewAction()->setVisible(false);
     chrome->setIconSize(QSize(21, 21));
-    const auto updateChromeColors = [chrome] {
-        const auto accent = qApp->palette().color(QPalette::Highlight);
-        const QColor base(QStringLiteral("#191919"));
-        const auto tint = [&](qreal bias) { return KisPaintingTweaks::blendColors(base, accent, bias).name(); };
-        // Use the same active accent as the welcome page, not the OS toolbar color.
-        chrome->setStyleSheet(QStringLiteral(R"(
-            QToolBar#KritaEXChrome {
-                background: %1;
-                border: 0; border-bottom: 1px solid %3; padding: 2px 6px; spacing: 3px;
-            }
-            QLabel#KritaEXWordmark { color: #fff6f5; background: transparent; }
-            QToolBar#KritaEXChrome QToolButton {
-                color: #fff6f5; border: 1px solid transparent; padding: 4px; border-radius: 7px;
-            }
-            QToolBar#KritaEXChrome QToolButton:disabled { color: #a09495; }
-            QToolBar#KritaEXChrome QToolButton:hover { background: %2; border-color: %3; }
-            QToolBar#KritaEXChrome QToolButton:pressed,
-            QToolBar#KritaEXChrome QToolButton:checked { background: %3; }
-            QToolBar#KritaEXChrome QToolButton:focus { border-color: %4; }
-        )").arg(base.name(), tint(0.86), tint(0.52), accent.name()));
-    };
-    connect(this, &KisMainWindow::themeChanged, chrome, updateChromeColors);
-    connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, chrome, updateChromeColors);
-    updateChromeColors();
+    chrome->setStyleSheet(QStringLiteral(R"(
+        QToolBar#KritaEXChrome { background:#202020; border:0; border-bottom:1px solid #414141; padding:3px; spacing:3px; }
+        QLabel#KritaEXWordmark { color:#f5f5f5; background:transparent; }
+        QToolBar#KritaEXChrome QToolButton { color:#f5f5f5; border:1px solid transparent; padding:4px; border-radius:5px; }
+        QToolBar#KritaEXChrome QToolButton:disabled { color:#999999; }
+        QToolBar#KritaEXChrome QToolButton:hover, QToolBar#KritaEXChrome QToolButton:focus { background:#383838; border-color:#777777; }
+        QToolBar#KritaEXChrome QToolButton:checked, QToolBar#KritaEXChrome QToolButton:pressed { background:#535353; }
+    )"));
 
     auto *brand = new QWidget(chrome);
     auto *brandLayout = new QHBoxLayout(brand);
@@ -3591,6 +3648,11 @@ void KisMainWindow::installKritaExChrome()
     brandLayout->addWidget(logo);
     brandLayout->addWidget(wordmark);
     chrome->addWidget(brand);
+    d->exReturnToCanvas = chrome->addAction(i18n("Back to Canvas"));
+    d->exReturnToCanvas->setVisible(false);
+    connect(d->exReturnToCanvas, &QAction::triggered, this, [this] {
+        if (viewCount() > 0) showWelcomeScreen(false);
+    });
 
     auto *spacer = new QWidget(chrome);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -3608,8 +3670,10 @@ void KisMainWindow::installKritaExChrome()
         button->setDefaultAction(action);
         documentLayout->addWidget(button);
     };
+    addDocumentAction(d->saveAction);
     addDocumentAction(d->undo);
     addDocumentAction(d->redo);
+    addDocumentAction(actionCollection()->action(QStringLiteral("erase_action")));
 
     auto *zoom = new QToolButton(documentControls);
     zoom->setAutoRaise(true);
@@ -3626,34 +3690,53 @@ void KisMainWindow::installKritaExChrome()
     zoom->setMenu(zoomMenu);
     documentLayout->addWidget(zoom);
     addDocumentAction(d->fullScreenMode);
-    // Real dock actions provide on-demand access without covering the stage.
-    if (auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"))) {
+    const auto addPanelButton = [this, documentControls, documentLayout](const QString &id, const QString &label) {
+        if (auto *dock = dockWidget(id)) {
+            auto *button = new QToolButton(documentControls);
+            button->setText(label);
+            button->setCheckable(true);
+            connect(dock, &QDockWidget::visibilityChanged, button, &QToolButton::setChecked);
+            connect(button, &QToolButton::clicked, dock, [this, dock](bool checked) {
+                if (!checked) { dock->hide(); return; }
+                dock->setFloating(true);
+                dock->resize(qMax(240, dock->minimumSizeHint().width()), qMax(240, dock->minimumSizeHint().height()));
+                const QRect available = screen()->availableGeometry();
+                dock->move(qBound(available.left(), frameGeometry().right() - dock->width() - 24,
+                                  qMax(available.left(), available.right() - dock->width())),
+                           qBound(available.top(), frameGeometry().top() + 85,
+                                  qMax(available.top(), available.bottom() - dock->height())));
+                dock->show();
+                dock->raise();
+            });
+            button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            button->setAutoRaise(true);
+            documentLayout->addWidget(button);
+        }
+    };
+    addPanelButton(QStringLiteral("ColorSelectorNg"), i18n("Color"));
+    addPanelButton(QStringLiteral("sharedtooldocker"), i18n("Tool Options"));
+    // Explicit restore buttons: if a panel was hidden with canvas-only mode or
+    // an old shortcut, the user can always recover it.
+    const auto restorePanel = [this, documentControls, documentLayout](const QString &id, const QString &label) {
+        auto *dock = dockWidget(id);
+        if (!dock) return;
         auto *button = new QToolButton(documentControls);
-        button->setDefaultAction(colors->toggleViewAction());
-        button->setText(i18n("Color"));
+        button->setText(label);
         button->setToolButtonStyle(Qt::ToolButtonTextOnly);
         button->setAutoRaise(true);
+        connect(button, &QToolButton::clicked, dock, [dock] {
+            dock->show();
+            dock->raise();
+            if (dock->widget()) dock->widget()->setFocus(Qt::OtherFocusReason);
+        });
         documentLayout->addWidget(button);
-    }
-    if (auto *layers = dockWidget(QStringLiteral("KisLayerBox"))) {
-        auto *button = new QToolButton(documentControls);
-        button->setDefaultAction(layers->toggleViewAction());
-        button->setText(i18n("Layers"));
-        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        button->setAutoRaise(true);
-        documentLayout->addWidget(button);
-    }
-    auto *drawing = new QAction(KisIconUtils::loadIcon("freehand"),
-                                i18nc("@action:button", "Drawing"), this);
-    drawing->setObjectName(QStringLiteral("KritaEXDrawingWorkspace"));
-    if (drawing->icon().isNull()) drawing->setIcon(style()->standardIcon(QStyle::SP_DesktopIcon));
-    connect(drawing, &QAction::triggered, this, [this] {
-        if (!d->widgetStack || d->widgetStack->currentIndex() != 1) return;
-        applyExDrawingWorkspace();
-        updateWindowMenu();
-    }, Qt::QueuedConnection);
-    addDocumentAction(drawing);
-    addDocumentAction(actionCollection()->action(QStringLiteral("kritaex_animation_workspace")));
+    };
+    restorePanel(dockWidget(QStringLiteral("KritaExBrushStrip")) ? QStringLiteral("KritaExBrushStrip") : QStringLiteral("PresetDocker"), i18n("Brushes"));
+    restorePanel(QStringLiteral("KisLayerBox"), i18n("Layers"));
+    auto *animation = new QToolButton(documentControls);
+    animation->setDefaultAction(d->exAnimationWorkspace);
+    animation->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    documentLayout->addWidget(animation);
     d->exDocumentChromeAction = chrome->addWidget(documentControls);
     d->exDocumentChromeAction->setVisible(d->widgetStack->currentIndex() == 1);
 
@@ -3663,61 +3746,32 @@ void KisMainWindow::installKritaExChrome()
     gear->setFocusPolicy(Qt::TabFocus);
     gear->setAccessibleName(i18nc("@action:button", "Application menu"));
     gear->setToolTip(gear->accessibleName());
-    // This is the app menu, not the native Configure action. Give it a
-    // stable gear silhouette instead of Windows' generic configure icon.
-    const auto styleGear = [gear] {
-        const QPalette palette = qApp->palette();
-        const QColor ink = palette.color(QPalette::ButtonText);
-        const QColor accent = palette.color(QPalette::Highlight);
-        const QColor panel = KisPaintingTweaks::blendColors(palette.color(QPalette::Window), accent, 0.80);
-        QIcon icon;
-        for (int size : {16, 20, 24, 32, 40, 48, 64}) {
-            QPixmap pixels(size, size);
-            pixels.fill(Qt::transparent);
-            {
-                QPainter painter(&pixels);
-                painter.setRenderHint(QPainter::Antialiasing);
-                painter.scale(size / 24.0, size / 24.0);
-                painter.setPen(QPen(ink, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                painter.setBrush(Qt::NoBrush);
-                QPolygonF teeth;
-                for (int point = 0; point < 32; ++point) {
-                    constexpr qreal tau = 6.283185307179586;
-                    const qreal angle = (point - 1.5) * tau / 32.0;
-                    const qreal radius = (point % 4 == 1 || point % 4 == 2) ? 10.0 : 7.6;
-                    teeth << QPointF(12.0 + radius * qCos(angle), 12.0 + radius * qSin(angle));
-                }
-                painter.drawPolygon(teeth);
-                painter.drawEllipse(QPointF(12.0, 12.0), 3.2, 3.2);
-            }
-            icon.addPixmap(pixels);
-        }
-        gear->setIcon(icon);
-        gear->setStyleSheet(QStringLiteral(R"(
-            QToolButton#KritaEXApplicationMenu {
-                border: 1px solid %1; border-radius: 8px;
-                background-color: %2; padding: 5px;
-            }
-            QToolButton#KritaEXApplicationMenu:hover,
-            QToolButton#KritaEXApplicationMenu:pressed,
-            QToolButton#KritaEXApplicationMenu:focus { background-color: %3; }
-            QToolButton#KritaEXApplicationMenu::menu-indicator { image: none; width: 0; }
-        )").arg(accent.name(), panel.name(), KisPaintingTweaks::blendColors(panel, accent, 0.70).name()));
-    };
-    gear->setIconSize(QSize(20, 20));
-    connect(this, &KisMainWindow::themeChanged, gear, styleGear);
-    connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, gear, styleGear);
-    styleGear();
+    gear->setText(i18n("Menu"));
+    gear->setToolButtonStyle(Qt::ToolButtonTextOnly);
     gear->setPopupMode(QToolButton::InstantPopup);
     auto *applicationMenu = new QMenu(gear);
     gear->setMenu(applicationMenu);
-    connect(applicationMenu, &QMenu::aboutToShow, gear, [this, applicationMenu, showClassicMenus] {
+    connect(applicationMenu, &QMenu::aboutToShow, gear, [this, applicationMenu] {
         applicationMenu->clear();
-        // Reuse XMLGUI's live menu actions. Plugin actions, enabled states,
-        // translated labels and shortcuts stay owned by the original menus.
-        const QList<QAction *> roots = menuBar()->actions();
-        for (QAction *action : roots) {
-            if (action->isVisible()) applicationMenu->addAction(action);
+        // Keep the important tasks one click away; expose document editing
+        // commands under a single advanced submenu rather than layout controls.
+        for (const char *id : {"file_new", "file_open", "file_open_recent", "file_save", "file_save_as",
+                               "file_export_file", "render_animation", "file_close"}) {
+            if (QAction *action = actionCollection()->action(QString::fromLatin1(id)))
+                applicationMenu->addAction(action);
+        }
+        applicationMenu->addSeparator();
+        for (const char *id : {"options_configure", "manage_resources", "manage_bundles", "help_contents",
+                               "sysinfo", "help_about_app"}) {
+            if (QAction *action = actionCollection()->action(QString::fromLatin1(id)))
+                applicationMenu->addAction(action);
+        }
+        auto *advanced = applicationMenu->addMenu(i18n("More Editing Tools"));
+        for (QAction *root : menuBar()->actions()) {
+            if (!root->isVisible() || !root->menu()) continue;
+            const QString name = root->menu()->objectName().toLower();
+            if (name == QStringLiteral("settings") || name == QStringLiteral("help") || name == QStringLiteral("file") || name == QStringLiteral("window")) continue;
+            advanced->addAction(root);
         }
         applicationMenu->addSeparator();
         if (auto *view = activeView()) {
@@ -3734,15 +3788,6 @@ void KisMainWindow::installKritaExChrome()
                 });
             }
         }
-        auto *classic = applicationMenu->addAction(i18nc("@option:check", "Show Traditional Menu Bar"));
-        classic->setCheckable(true);
-        classic->setChecked(menuBar()->maximumHeight() != 0);
-        connect(classic, &QAction::toggled, applicationMenu, [showClassicMenus](bool checked) {
-            showClassicMenus(checked);
-            KConfigGroup group(KSharedConfig::openConfig(), "KritaEX UI");
-            group.writeEntry("ClassicMenuBar", checked);
-            group.sync();
-        });
     });
     chrome->addWidget(gear);
 

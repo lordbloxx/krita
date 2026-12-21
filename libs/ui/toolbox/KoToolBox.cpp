@@ -45,13 +45,13 @@ static int buttonSize(int screen)
 
     QRect rc = QGuiApplication::screens().at(screen)->availableGeometry();
     if (rc.width() <= 1024) {
-        return 12;
+        return 20;
     }
     else if (rc.width() <= 1377) {
-        return 14;
+        return 22;
     }
     else  if (rc.width() <= 1920 ) {
-        return 16;
+        return 22;
     }
     else {
         return 22;
@@ -105,8 +105,8 @@ KoToolBox::KoToolBox()
     const int screen = (widgetsScreen >= 0 && widgetsScreen < QGuiApplication::screens().size()) ? widgetsScreen : primaryScreen;
     const int toolbuttonSize = buttonSize(screen);
     KConfigGroup cfg =  KSharedConfig::openConfig()->group("KoToolBox");
-    d->iconSize = cfg.readEntry("iconSize", toolbuttonSize);
-    d->showAllTools = cfg.readEntry("KritaEXShowAllTools", false);
+    d->iconSize = toolbuttonSize;
+    d->showAllTools = false;
     d->layout->setSingleTrack(!d->showAllTools);
 
     auto *overflow = new Section(this);

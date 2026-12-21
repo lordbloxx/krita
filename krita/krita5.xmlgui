@@ -86,7 +86,6 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
       <text>&amp;View</text>
       <Action name="view_show_canvas_only"/>
       <Action name="fullscreen"/>
-      <Action name="view_detached_canvas"/>
       <Action name="wrap_around_mode"/>
       <Menu name="wrap_around_mode_direction">
         <text>Wrap Around Mode Direction</text>
@@ -388,14 +387,9 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
       <Action name="manage_bundles"/>
       <Action name="manage_resources"/>
       <Separator/>
-      <Action name="options_configure_toolbars"/>
-      <Merge name="StandardToolBarMenuHandler" />
-      <Action name="lock_toolbars"/>
       <Separator/>
-      <Action name="view_toggledockers"/>
       <Action name="settings_dockers_menu"/>
       <Separator/>
-      <Action name="style_menu"/>
       <Separator/>
       <!-- `Configure Shortcuts` was moved into main configuration menu -->
       <!-- <Action name="options_configure_keybinding"/> -->

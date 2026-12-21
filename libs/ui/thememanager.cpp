@@ -67,7 +67,7 @@ namespace Digikam
 
 namespace {
 
-const QColor defaultAccent(213, 39, 54);
+const QColor defaultAccent(104, 104, 104);
 
 QColor mixColor(const QColor &from, const QColor &to, qreal amount)
 {
@@ -94,13 +94,13 @@ QColor readableText(const QColor &background)
 
 QPalette exPalette(QPalette palette, const QColor &seed)
 {
-    const QColor ink(22, 19, 21);
-    const QColor window = mixColor(ink, seed, 0.045);
-    const QColor view = mixColor(QColor(27, 24, 26), seed, 0.04);
-    const QColor button = mixColor(QColor(38, 33, 35), seed, 0.07);
-    const QColor border = mixColor(QColor(70, 61, 65), seed, 0.12);
-    const QColor text(248, 241, 243);
-    const QColor muted(183, 169, 175);
+    const QColor ink(22, 22, 22);
+    const QColor window(32, 32, 32);
+    const QColor view(24, 24, 24);
+    const QColor button(43, 43, 43);
+    const QColor border(73, 73, 73);
+    const QColor text(245, 245, 245);
+    const QColor muted(161, 161, 161);
     QColor accent = seed.toRgb();
     const qreal contrastTarget = 3.0 * (luminance(button) + 0.05) - 0.05;
     for (int step = 1; step <= 16 && luminance(accent) < contrastTarget; ++step) {
@@ -127,7 +127,7 @@ QPalette exPalette(QPalette palette, const QColor &seed)
         palette.setColor(group, QPalette::Midlight, mixColor(button, text, 0.16));
         palette.setColor(group, QPalette::Mid, border);
         palette.setColor(group, QPalette::Dark, ink);
-        palette.setColor(group, QPalette::Shadow, QColor(11, 9, 11));
+        palette.setColor(group, QPalette::Shadow, QColor(12, 12, 12));
         palette.setColor(group, QPalette::Link, link);
         palette.setColor(group, QPalette::LinkVisited, link);
     }
