@@ -1,16 +1,16 @@
 name: KritaEX Windows x64
 on:
   push:
-    branches: [krita-ex-autumn, krita-ex-v0.6]
+    branches: [krita-ex-v0.7]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: krita-ex-windows-${{ github.ref_name }}
-  cancel-in-progress: ${{ github.ref_name != 'krita-ex-v0.6' }}
+  cancel-in-progress: ${{ github.ref_name != 'krita-ex-v0.7' }}
 jobs:
   portable:
-    if: github.ref == 'refs/heads/krita-ex-autumn' || github.ref == 'refs/heads/krita-ex-v0.6'
+    if: github.ref == 'refs/heads/krita-ex-v0.7'
     runs-on: windows-2025
     timeout-minutes: 330
     outputs:
@@ -272,12 +272,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ success() && needs.portable.result == 'success' }}
         with:
-          name: KritaEX-v0.6-Inno-Setup-candidate
+          name: KritaEX-v0.7-Inno-Setup-candidate
           path: |
-            D:/ks/installer/KritaEX-v0.6-Setup.exe
-            D:/ks/installer/KritaEX-v0.6-Setup.exe.sha256
-            D:/ks/installer/KritaEX-v0.6-Source.zip
-            D:/ks/installer/KritaEX-v0.6-Source.zip.sha256
+            D:/ks/installer/KritaEX-v0.7-Setup.exe
+            D:/ks/installer/KritaEX-v0.7-Setup.exe.sha256
+            D:/ks/installer/KritaEX-v0.7-Source.zip
+            D:/ks/installer/KritaEX-v0.7-Source.zip.sha256
             D:/ks/installer/BUILD-INPUTS.txt
           if-no-files-found: error
           compression-level: 0
@@ -291,6 +291,8 @@ jobs:
             D:/ks/installer/installed-version*.log
             D:/ks/installer/installed-first-launch.png
             D:/ks/installer/installed-picker-*.png
+            D:/ks/installer/native-ui/*.png
+            D:/ks/installer/native-ui/*.log
   upgrade-profile:
     # A second clean VM keeps the upgrade fixture out of clean-start timings.
     needs: installer
@@ -315,7 +317,7 @@ jobs:
           path: D:/ks/previous
       - uses: actions/download-artifact@v4
         with:
-          name: KritaEX-v0.6-Inno-Setup-candidate
+          name: KritaEX-v0.7-Inno-Setup-candidate
           path: D:/ks/candidate
       - name: Verify the installer preserves the delivered v0.5 profile
         shell: pwsh
@@ -323,7 +325,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $oldZip = 'D:\ks\previous\Krita-EX-win-x64.zip'
-          $setup = 'D:\ks\candidate\KritaEX-v0.6-Setup.exe'
+          $setup = 'D:\ks\candidate\KritaEX-v0.7-Setup.exe'
           $expected = (Get-Content -LiteralPath "$setup.sha256" -Raw).Trim()
           # Verify the baseline payload against the checksum from its pinned run.
           $oldExpected = (Get-Content -LiteralPath "$oldZip.sha256" -Raw).Trim()

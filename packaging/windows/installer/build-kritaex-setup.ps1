@@ -31,7 +31,7 @@ Copy-Item -LiteralPath $license -Destination $licenseText
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSES') -Destination (Join-Path $stage 'KritaEX-LICENSES') -Recurse
 Copy-Item -LiteralPath $BuildInputs -Destination (Join-Path $stage 'BUILD-INPUTS.txt')
 @(
-    'KritaEX 0.6: unofficial Krita derivative.'
+    'KritaEX 0.7: unofficial Krita derivative.'
     "Exact source and build scripts: $sourceUrl"
     "Source archive: $sourceArchive"
     'See COPYING.txt, KritaEX-LICENSES and the license notices alongside bundled dependencies.'
@@ -57,7 +57,7 @@ if ($bootstrap.ExitCode -ne 0) { throw "Inno Setup compiler installation returne
 $compiler = Join-Path $compilerDir 'ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup command-line compiler missing after installation' }
 Write-Host "Inno Setup compiler: $((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion)"
-$output = Join-Path $OutputDirectory 'KritaEX-v0.6-Setup.exe'
+$output = Join-Path $OutputDirectory 'KritaEX-v0.7-Setup.exe'
 if (!(Test-Path -LiteralPath (Join-Path $compilerDir 'ISPP.dll') -PathType Leaf)) {
     throw 'Inno Setup Preprocessor missing from the pinned compiler installation'
 }
@@ -117,11 +117,11 @@ try {
 $application = Join-Path $installDir 'bin\krita.exe'
 $firstRunProfile = Join-Path $OutputDirectory 'first-launch-profile'
 $savedEnv = @{}
-foreach ($name in @('PATH', 'APPDATA', 'LOCALAPPDATA', 'QT_QPA_PLATFORM', 'NOSPLASH', 'KRITAEX_STARTUP_TRACE')) {
+foreach ($name in @('PATH', 'APPDATA', 'LOCALAPPDATA', 'QT_QPA_PLATFORM', 'NOSPLASH', 'KRITAEX_STARTUP_TRACE', 'KRITAEX_NATIVE_UI_SMOKE')) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $started = $null
-$firstLaunchAccent = $null
+$firstLaunchNeutral = $false
 function Get-SmokeGuiProcess {
     Get-Process -Name 'krita' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -ieq $application }
@@ -262,20 +262,21 @@ public static class KritaExSmokeWindow {
                     }
                     if (@($samples | Select-Object -Unique).Count -lt 3) { throw 'Window capture was blank' }
                     $bitmap.Save((Join-Path $OutputDirectory 'installed-first-launch.png'), [Drawing.Imaging.ImageFormat]::Png)
-                    # The v0.6 project picker has red controls on a neutral dark background.
-                    # Inspect the middle of the actual captured window instead of the removed sweep.
-                    $redPixels = 0
+                    # Validate the redesigned solid neutral background. The red
+                    # maple-leaf icon is permitted, but red-tinted surfaces are not.
+                    $neutral = 0
+                    $total = 0
                     for ($y = [int]($height * 0.10); $y -lt [int]($height * 0.90); $y += 4) {
                         for ($x = [int]($width * 0.15); $x -lt [int]($width * 0.85); $x += 4) {
                             $pixel = $bitmap.GetPixel($x, $y)
-                            if ($pixel.R -gt 115 -and $pixel.R -gt ([Math]::Max($pixel.G, $pixel.B) + 40)) {
-                                $firstLaunchAccent = $pixel
-                                ++$redPixels
-                            }
+                            ++$total
+                            if ($pixel.R -ge 12 -and $pixel.R -le 75 -and
+                                [Math]::Abs([int]$pixel.R - [int]$pixel.G) -le 6 -and
+                                [Math]::Abs([int]$pixel.G - [int]$pixel.B) -le 6) { ++$neutral }
                         }
                     }
-                    if ($redPixels -lt 20) { $firstLaunchAccent = $null }
-                    Add-Content -LiteralPath $firstRunLog -Value "Project picker red samples: $redPixels"
+                    $firstLaunchNeutral = $total -gt 0 -and $neutral -gt ($total * 0.45)
+                    Add-Content -LiteralPath $firstRunLog -Value "Project picker neutral dark samples: $neutral/$total"
                 } finally { $bitmap.Dispose() }
             } catch {
                 Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
@@ -310,18 +311,22 @@ public static class KritaExSmokeWindow {
                         finally { $graphics.ReleaseHdc($dc) }
                     } finally { $graphics.Dispose() }
                     if (!$ok) { throw 'Resized window did not return pixels' }
-                    $red = 0
+                    $neutral = 0
+                    $total = 0
                     $colors = [Collections.Generic.HashSet[int]]::new()
                     for ($y = 8; $y -lt ($height - 8); $y += 8) {
                         for ($x = 8; $x -lt ($width - 8); $x += 8) {
                             $pixel = $bitmap.GetPixel($x, $y)
                             [void]$colors.Add($pixel.ToArgb())
-                            if ($pixel.R -gt 115 -and $pixel.R -gt ([Math]::Max($pixel.G, $pixel.B) + 40)) { ++$red }
+                            ++$total
+                            if ($pixel.R -ge 12 -and $pixel.R -le 75 -and
+                                [Math]::Abs([int]$pixel.R - [int]$pixel.G) -le 6 -and
+                                [Math]::Abs([int]$pixel.G - [int]$pixel.B) -le 6) { ++$neutral }
                         }
                     }
-                    if ($colors.Count -lt 3 -or $red -lt 10) { throw "Blank project picker after resize to ${width}x${height}" }
+                    if ($colors.Count -lt 3 -or $neutral -lt ($total * 0.40)) { throw "Blank project picker after resize to ${width}x${height}" }
                     $bitmap.Save((Join-Path $OutputDirectory "installed-picker-${width}x${height}.png"), [Drawing.Imaging.ImageFormat]::Png)
-                    Write-Host "Responsive project picker at ${width}x${height}; red samples: $red"
+                    Write-Host "Responsive project picker at ${width}x${height}; neutral dark samples: $neutral/$total"
                 } finally { $bitmap.Dispose() }
             }
         }
@@ -347,6 +352,21 @@ public static class KritaExSmokeWindow {
             throw "Installed $($launch.Label) did not close cleanly (exit code $exitCode)"
         }
     }
+    $uiDirectory = Join-Path $OutputDirectory 'native-ui'
+    $null = New-Item -ItemType Directory -Force -Path $uiDirectory
+    $env:KRITAEX_NATIVE_UI_SMOKE = $uiDirectory
+    $started = Start-Process -PassThru -FilePath $application -WorkingDirectory $installDir -ArgumentList '--nosplash' -RedirectStandardOutput (Join-Path $uiDirectory 'stdout.log') -RedirectStandardError (Join-Path $uiDirectory 'stderr.log')
+    if (!$started.WaitForExit(180000)) { $started.Kill($true); throw 'Native UI project/brush smoke timed out' }
+    if ($started.ExitCode -ne 0) {
+        Get-Content (Join-Path $uiDirectory 'stderr.log') -ErrorAction SilentlyContinue
+        throw "Native UI project/brush smoke failed ($($started.ExitCode))"
+    }
+    foreach ($capture in @('home.png','drawing.png','animation.png','animation-small.png')) {
+        if (!(Test-Path -LiteralPath (Join-Path $uiDirectory $capture) -PathType Leaf)) {
+            throw "Native UI capture missing: $capture"
+        }
+    }
+    Remove-Item Env:KRITAEX_NATIVE_UI_SMOKE -ErrorAction SilentlyContinue
 } finally {
     foreach ($process in @(Get-SmokeGuiProcess)) { if (!$process.HasExited) { $process.Kill($true) } }
     if ($started -and !$started.HasExited) { $started.Kill($true) }
@@ -366,12 +386,12 @@ if ($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $launcher) -or (Test-Path -Lit
     (Test-Path -LiteralPath $startMenuLink) -or (Test-Path -LiteralPath $desktopLink) -or
     !(Test-Path -LiteralPath $marker -PathType Leaf)) { throw "Uninstall verification failed: $($p.ExitCode)" }
 
-if ($null -eq $firstLaunchAccent -or $firstLaunchAccent.R -lt ([Math]::Max($firstLaunchAccent.G, $firstLaunchAccent.B) + 25)) {
-    throw "A clean install did not show the KritaEX red welcome theme (sample: $firstLaunchAccent)"
+if (!$firstLaunchNeutral) {
+    throw 'A clean install did not show the KritaEX neutral dark welcome theme'
 }
 
-$sourceZip = Join-Path $OutputDirectory 'KritaEX-v0.6-Source.zip'
-git -C $RepositoryRoot archive --format=zip "--output=$sourceZip" '--prefix=KritaEX-v0.6/' $revision
+$sourceZip = Join-Path $OutputDirectory 'KritaEX-v0.7-Source.zip'
+git -C $RepositoryRoot archive --format=zip "--output=$sourceZip" '--prefix=KritaEX-v0.7/' $revision
 foreach ($file in @($output, $sourceZip)) {
     (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash | Set-Content -LiteralPath "$file.sha256"
 }

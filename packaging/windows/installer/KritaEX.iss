@@ -18,7 +18,7 @@
 [Setup]
 AppId=KritaEX.KritaEX
 AppName=KritaEX
-AppVersion=0.6
+AppVersion=0.7
 AppPublisher=KritaEX contributors
 AppPublisherURL={#SourceUrl}
 DefaultDirName={localappdata}\Programs\KritaEX
@@ -31,7 +31,7 @@ SetupIconFile={#SetupIco}
 UninstallDisplayIcon={app}\KritaEX.exe
 LicenseFile={#LicenseTxt}
 OutputDir={#OutputRoot}
-OutputBaseFilename=KritaEX-v0.6-Setup
+OutputBaseFilename=KritaEX-v0.7-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
