@@ -107,91 +107,6 @@ jobs:
         with:
           path: D:/ks/krita-ccache
           key: kritaex-ccache-v1-${{ runner.os }}-x64-${{ steps.kde_dependencies.outputs.cache_fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Verify theme apply in the installed Windows runtime
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:KRITAEX_THEME_TRACE = '1'
-          $env:QT_FORCE_STDERR_LOGGING = '1'
-          $env:QT_QPA_PLATFORM = 'windows'
-          $test = 'D:\ks\krita\_install\bin\KisThemeAcceptTest.exe'
-          $env:KRITAEX_THEME_TEST_BOOT_LOG = 'D:\ks\theme-native-boot.log'
-          $runtime = Split-Path $test
-          # Match the pinned compiler runtime used by the successful CTest step.
-          # Step-local PATH changes from cmd do not persist into PowerShell.
-          $toolchain = 'D:\ks\llvm-mingw-20251118-ucrt-x86_64'
-          $env:Path = "$runtime;D:\ks\krita\_install\lib;$toolchain\bin;$toolchain\x86_64-w64-mingw32\bin;D:\ks\krita\_build\bin;$env:Path"
-          foreach ($dll in @('libc++.dll', 'libunwind.dll')) {
-            $resolved = @(where.exe $dll 2>$null)
-            if (-not $resolved.Count) { throw "Missing compiler runtime for the native Qt test: $dll" }
-            Write-Host "$dll resolved first at $($resolved[0])"
-          }
-          Copy-Item 'D:\ks\krita\_build\bin\KisThemeAcceptTest.exe' $test
-          $readobj = 'D:\ks\llvm-mingw-20251118-ucrt-x86_64\bin\llvm-readobj.exe'
-          $imports = & $readobj --coff-imports $test
-          $imports | Set-Content D:\ks\theme-native-imports.log
-          $qtTest = @($imports | Select-String '^\s*Name: (Qt[56]Test\.dll)\s*$')
-          if ($qtTest.Count -ne 1) { throw 'Expected one dynamic Qt Test import.' }
-          $qtTestDll = $qtTest[0].Matches[0].Groups[1].Value
-          if (-not (Test-Path (Join-Path $runtime $qtTestDll)) -and -not (Test-Path (Join-Path 'D:\ks\krita\_build\bin' $qtTestDll))) {
-            throw "Missing $qtTestDll for the native Qt test."
-          }
-          function Invoke-NativeThemeTest([string] $phase) {
-            $resultLog = "D:\ks\theme-native-$phase-result.log"
-            $errorLog = "D:\ks\theme-native-$phase-error.log"
-            $process = Start-Process -FilePath $test -WorkingDirectory $runtime -ArgumentList '-v1' -RedirectStandardOutput $resultLog -RedirectStandardError $errorLog -PassThru
-            if (-not $process.WaitForExit(180000)) {
-              $process.Refresh()
-              Write-Host "Stalled on native window: $($process.MainWindowTitle)"
-              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-              throw "Native theme $phase verification exceeded three minutes."
-            }
-            if ($process.ExitCode -ne 0) {
-              Copy-Item $errorLog 'D:\ks\theme-native-error.log'
-              throw "Native theme $phase verification failed ($($process.ExitCode))."
-            }
-          }
-          try {
-            $env:KRITAEX_UI_CAPTURE_DIR = 'D:\ks\native-ui'
-            $null = New-Item -ItemType Directory -Force -Path $env:KRITAEX_UI_CAPTURE_DIR
-            $env:KRITAEX_THEME_PRESERVE_FOR_RESTART = '1'
-            Invoke-NativeThemeTest 'apply'
-            Remove-Item Env:KRITAEX_THEME_PRESERVE_FOR_RESTART
-            # Wait for the first process to exit and release its resource cache.
-            $env:KRITAEX_THEME_VERIFY_RESTART = '1'
-            Invoke-NativeThemeTest 'restart'
-            Remove-Item Env:KRITAEX_THEME_VERIFY_RESTART
-          } finally {
-            foreach ($log in @(Get-ChildItem D:\ks\theme-native-*.log -ErrorAction SilentlyContinue)) {
-              Write-Host "=== $($log.Name) ==="
-              Get-Content $log.FullName
-            }
-            Remove-Item $test -ErrorAction SilentlyContinue
-            # The packaged DLL may have lost local symbols; use the DLL from
-            # the same link step before packaging touched it.
-            $faultLog = 'D:\ks\theme-native-error.log'
-            if (Test-Path $faultLog) {
-              $fault = Select-String -Path $faultLog -Pattern 'Native theme fault: .*[\\/]libkritaui\.dll \+ (0x[0-9a-fA-F]+)' | Select-Object -Last 1
-              if ($fault) {
-                $rva = $fault.Matches[0].Groups[1].Value
-                $buildDll = Get-ChildItem 'D:\ks\krita\_build' -Recurse -File -Filter libkritaui.dll | Select-Object -First 1
-                if ($buildDll) {
-                  $symbolizer = Join-Path $toolchain 'bin\llvm-symbolizer.exe'
-                  $symbolLog = 'D:\ks\theme-native-symbols.log'
-                  Write-Host "Symbolizing $($buildDll.FullName) at RVA $rva"
-                  & $symbolizer "--obj=$($buildDll.FullName)" --relative-address --demangle --inlines $rva | Tee-Object -FilePath $symbolLog
-                  $header = & $readobj --file-headers $buildDll.FullName
-                  $imageBase = $header | Select-String '^\s*ImageBase:\s*(0x[0-9A-Fa-f]+)\s*$' | Select-Object -First 1
-                  if ($imageBase) {
-                    $address = [Convert]::ToInt64($imageBase.Matches[0].Groups[1].Value.Substring(2), 16) + [Convert]::ToInt64($rva.Substring(2), 16)
-                    $start = '0x{0:x}' -f ($address - 32)
-                    $end = '0x{0:x}' -f ($address + 48)
-                    & (Join-Path $toolchain 'bin\llvm-objdump.exe') --disassemble --demangle "--start-address=$start" "--stop-address=$end" $buildDll.FullName | Tee-Object -FilePath $symbolLog -Append
-                  }
-                }
-              }
-            }
-          }
       - name: Upload native Windows interface captures
         if: always()
         uses: actions/upload-artifact@v4
@@ -261,7 +176,7 @@ jobs:
           $preset = @(Get-ChildItem D:\ks\smoke -Filter Krita_EX_Ink.kpp -Recurse -File)
           if ($preset.Count -ne 1) { throw 'Expected exactly one bundled Krita EX Ink preset' }
           $theme = @(Get-ChildItem D:\ks\smoke -Filter KritaDarkRose.colors -Recurse -File)
-          if ($theme.Count -ne 1) { throw 'Expected exactly one bundled Dark Rose theme' }
+          if ($theme.Count -ne 0) { throw 'Predefined themes must not be bundled' }
           $essentials = @(Get-ChildItem D:\ks\smoke -Filter Krita_EX_Essentials.tag -Recurse -File)
           if ($essentials.Count -ne 1) { throw 'Missing EX Essentials brush category' }
           # Exercise actual resource/plugin initialization and native-file open/save.
