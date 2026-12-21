@@ -12,11 +12,12 @@
 #include <QFile>
 #include <QStandardPaths>
 #include <QLabel>
+#include <QPixmap>
+#include <QTextStream>
 
 #include <kis_debug.h>
 #include <kis_global.h>
 
-#include "kis_splash_screen.h"
 #include "ui_wdgaboutapplication.h"
 #include <KisPortingUtils.h>
 
@@ -42,10 +43,12 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
 
     WdgAboutApplication *wdgTab = new WdgAboutApplication(this);
 
-    KisSplashScreen *splash = new KisSplashScreen(320, this, Qt::Widget);
-
-    wdgTab->aboutTab->layout()->addWidget(splash);
-    QLabel *forkInfo = new QLabel(i18n("KritaEX is an unofficial, experimental fork of Krita."), wdgTab->aboutTab);
+    // A static logo, rather than running the old splash animation in About.
+    QLabel *logo = new QLabel(wdgTab->aboutTab);
+    logo->setAlignment(Qt::AlignCenter);
+    logo->setPixmap(QPixmap(QStringLiteral(":/krita-ex-logo.png")).scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    wdgTab->aboutTab->layout()->addWidget(logo);
+    QLabel *forkInfo = new QLabel(i18n("KritaEX is an independent free-software project based on Krita."), wdgTab->aboutTab);
     forkInfo->setTextFormat(Qt::PlainText);
     forkInfo->setWordWrap(true);
     wdgTab->aboutTab->layout()->addWidget(forkInfo);
@@ -87,27 +90,10 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
     }
 
     translatorHtml.append("<ul></p>");
-    translatorHtml.append(
-        i18n("<p>KDE is translated into many languages thanks to the work of the "
-             "translation teams all over the world.</p><p>For more information on KDE "
-             "internationalization visit <a href=\"http://l10n.kde.org\">http://l10n."
-             "kde.org</a></p>"));
+    translatorHtml.append(i18n("<p>Thanks to the translation teams around the world.</p>"));
     translatorHtml.append("</body></html>");
 
     wdgTab->lblTranslators->setText(translatorHtml);
-
-    QString sponsors = i18n(
-        "<html><head/><body>"
-        "<h1 align=\"center\">Development Fund</h1>"
-        "<p align=\"center\"> <a href=\"https://intel.com\"><img src=\":/intel.png\"></a> "
-        "<h2 align=\"center\">One Time Sponsors</h2>"
-        "<p align=\"center\"> <a href=\"https://www.unrealengine.com/en-US/megagrants\"><img src=\":/epic.png\"></a> "
-        "<p align=\"center\"> <a href=\"http://brokenrul.es/\"><img src=\":/broken_rules.png\"></a> "
-        "<p align=\"center\"> <a href=\"https://game-chuck.com/\"><img src=\":/gamechuck.png\"></a> "
-        "<p align=\"center\"> <a href=\"https://www.fosshub.com/Krita.html\"><img src=\":/fosshub.png\"></a> "
-        "<p align=\"center\"> <a href=\"http://www.asifa-hollywood.org/\"><img src=\":/asifa.png\"></a> "
-        "</body></html>");
-    wdgTab->lblKickstarter->setText(sponsors);
 
     QString credits = i18n("<html>"
                           "<head/>"
@@ -140,19 +126,18 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
                            "<head/>"
                            "<body>"
                            "<h1 align=\"center\"><b>Your Rights</b></h1>"
-                           "<p>Krita is released under the GNU General Public License (version 3 or any later version).</p>"
+                           "<p>KritaEX is released under the GNU General Public License (version 3 or any later version).</p>"
                            "<p>This license grants people a number of freedoms:</p>"
                            "<ul>"
-                           "<li>You are free to use Krita, for any purpose</li>"
-                           "<li>You are free to distribute Krita</li>"
-                           "<li>You can study how Krita works and change it</li>"
-                           "<li>You can distribute changed versions of Krita</li>"
+                           "<li>You are free to use KritaEX, for any purpose</li>"
+                           "<li>You are free to distribute KritaEX</li>"
+                           "<li>You can study how KritaEX works and change it</li>"
+                           "<li>You can distribute changed versions of KritaEX</li>"
                            "</ul>"
-                           "<p>The Krita Foundation and its projects on krita.org are <b>committed</b> to preserving Krita as free software.</p>"
                            "<h1 align=\"center\">Your artwork</h1>"
-                           "<p>What you create with Krita is your sole property. All your artwork is free for you to use as you like.</p>"
-                           "<p>That means that Krita can be used commercially, for any purpose. There are no restrictions whatsoever.</p>"
-                           "<p>Krita’s GNU GPL license guarantees you this freedom. Nobody is ever permitted to take it away, in contrast "
+                           "<p>What you create with KritaEX is your sole property. All your artwork is free for you to use as you like.</p>"
+                           "<p>That means that KritaEX can be used commercially, for any purpose. There are no restrictions whatsoever.</p>"
+                           "<p>KritaEX’s GNU GPL license guarantees you this freedom. Nobody is ever permitted to take it away, in contrast "
                            "to trial or educational versions of commercial software that will forbid your work in commercial situations.</p>"
                            "<br/><hr/><pre>");
 
@@ -174,15 +159,15 @@ KisAboutApplication::KisAboutApplication(QWidget *parent)
         QString thirdPartyHtml = i18n("<html>"
                                       "<head/>"
                                       "<body>"
-                                      "<h1 align=\"center\"><b>Third-party Libraries used by Krita</b></h1>"
-                                      "<p>Krita is built on the following free software libraries:</p><p><ul>");
+                                      "<h1 align=\"center\"><b>Third-party Libraries used by KritaEX</b></h1>"
+                                      "<p>KritaEX is built on the following free software libraries:</p><p><ul>");
 
         Q_FOREACH (const QString &lib, thirdPartyText.readAll().split('\n', Qt::SkipEmptyParts)) {
 
             if (!lib.startsWith("#")) {
                 QStringList parts = lib.split(',');
                 if (parts.size() >= 3) {
-                    thirdPartyHtml.append(QString("<li><a href=\"%2\">%1</a>: %3</li>").arg(parts[0], parts[1], parts[2]));
+                    thirdPartyHtml.append(QString("<li>%1: %2</li>").arg(parts[0].toHtmlEscaped(), parts[2].toHtmlEscaped()));
                 }
             }
         }

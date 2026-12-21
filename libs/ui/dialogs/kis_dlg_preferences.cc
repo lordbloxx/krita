@@ -804,6 +804,23 @@ GeneralTab::GeneralTab(QWidget *_parent, const char *_name)
     if (button) {
         button->setChecked(true);
     }
+
+    // KritaEX owns its desktop layout. Keep the generated widgets and
+    // settings API for compatibility, but do not expose obsolete editors.
+    label_2->hide();
+    m_cmbMDIType->hide();
+    group_subWinMode->hide();
+    label_23->hide();
+    frame2->hide();
+    chkUseCustomFont->hide();
+    groupBox_4->hide();
+    chkUsageLogging->hide();
+    chkForcedFontDPI->hide();
+#ifndef Q_OS_ANDROID
+    m_lblSplashTitle->hide();
+    m_lblCurrentSplash->hide();
+    m_btnChangeSplash->hide();
+#endif
 }
 
 void GeneralTab::setDefault()
@@ -2870,7 +2887,7 @@ KisDlgPreferences::KisDlgPreferences(QWidget* parent, const char* name)
     : KPageDialog(parent)
 {
     Q_UNUSED(name);
-    setWindowTitle(i18n("Configure Krita"));
+    setWindowTitle(i18n("Configure KritaEX"));
     setStandardButtons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
 
     setFaceType(KPageDialog::List);
@@ -3250,7 +3267,6 @@ bool KisDlgPreferences::editPreferences(std::optional<PageDesc>page)
         cfg.setForceAlwaysFullSizedEraserOutline(!m_general->m_changeEraserBrushOutline->isChecked());
         cfg.setSessionOnStartup(m_general->sessionOnStartup());
         cfg.setSaveSessionOnQuit(m_general->saveSessionOnQuit());
-        cfg.setIconsInMenu(m_general->iconsInMenu());
 
         KConfigGroup group = KSharedConfig::openConfig()->group("File Dialogs");
         group.writeEntry("DontUseNativeFileDialog", !m_general->m_chkNativeFileDialog->isChecked());
@@ -3258,20 +3274,7 @@ bool KisDlgPreferences::editPreferences(std::optional<PageDesc>page)
         cfgImage.setMaxBrushSize(m_general->intMaxBrushSize->value());
         cfg.setIgnoreHighFunctionKeys(m_general->chkIgnoreHighFunctionKeys->isChecked());
 
-        cfg.writeEntry<bool>("use_custom_system_font", m_general->chkUseCustomFont->isChecked());
-        if (m_general->chkUseCustomFont->isChecked()) {
-            cfg.writeEntry<QString>("custom_system_font", m_general->cmbCustomFont->currentFont().family());
-            cfg.writeEntry<int>("custom_font_size", m_general->intFontSize->value());
-        }
-        else {
-            cfg.writeEntry<QString>("custom_system_font", "");
-            cfg.writeEntry<int>("custom_font_size", -1);
-        }
-
-        cfg.writeEntry<int>("mdi_viewmode", m_general->mdiMode());
-        cfg.setMDIBackgroundColor(m_general->m_mdiColor->color().toXML());
-        cfg.setMDIBackgroundImage(m_general->m_backgroundimage->text());
-        cfg.writeEntry<int>("mdi_rubberband", m_general->m_chkRubberBand->isChecked());
+        // Old layout and font values are not changed by this dialog.
         cfg.setAutoSaveInterval(m_general->autoSaveInterval());
         cfg.writeEntry("autosavefileshidden", m_general->chkHideAutosaveFiles->isChecked());
 
@@ -3295,9 +3298,6 @@ bool KisDlgPreferences::editPreferences(std::optional<PageDesc>page)
 #if defined(Q_OS_WIN) && defined(HAVE_HIGH_DPI_SCALE_FACTOR_ROUNDING_POLICY)
         kritarc.setValue("EnableHiDPIFractionalScaling", m_general->m_chkHiDPIFractionalScaling->isChecked());
 #endif
-        kritarc.setValue("LogUsage", m_general->chkUsageLogging->isChecked());
-
-        cfg.setToolOptionsInDocker(m_general->toolOptionsInDocker());
 
         cfg.writeEntry<bool>("useCreamyAlphaDarken", (bool)!m_general->cmbFlowMode->currentIndex());
         cfg.writeEntry<bool>("useSubtractiveBlendingForCmykColorSpaces", (bool)!m_general->cmbCmykBlendingMode->currentIndex());
@@ -3319,7 +3319,9 @@ bool KisDlgPreferences::editPreferences(std::optional<PageDesc>page)
         cfg.setSelectionActionBar(m_general->chkEnableSelectionActionBar->isChecked());
 
         cfg.setConvertToImageColorspaceOnImport(m_general->convertToImageColorspaceOnImport());
+#ifdef Q_OS_ANDROID
         cfg.setSplashScreenImage(m_general->splashScreenImage());
+#endif
         cfg.setUndoStackLimit(m_general->undoStackSize());
         cfg.setCumulativeUndoRedo(m_general->chkCumulativeUndo->isChecked());
         cfg.setCumulativeUndoData(m_general->m_cumulativeUndoData);
@@ -3480,7 +3482,6 @@ bool KisDlgPreferences::editPreferences(std::optional<PageDesc>page)
         m_authorPage->apply();
 
         cfg.logImportantSettings();
-        cfg.writeEntry("forcedDpiForQtFontBugWorkaround", m_general->forcedFontDpi());
     }
 
     return !m_cancelClicked;
