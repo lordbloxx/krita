@@ -308,14 +308,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50130069726
+          # Successful published v0.5 build, commit 2f01b26137d18e56b61e8ce5c57f934fc8223eca
+          run-id: 50669162505
           name: Krita-EX-win-x64
           path: D:/ks/previous
       - uses: actions/download-artifact@v4
         with:
           name: KritaEX-v0.6-Inno-Setup-candidate
           path: D:/ks/candidate
-      - name: Verify the installer preserves the delivered v0.4 profile
+      - name: Verify the installer preserves the delivered v0.5 profile
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -323,13 +324,16 @@ jobs:
           $oldZip = 'D:\ks\previous\Krita-EX-win-x64.zip'
           $setup = 'D:\ks\candidate\KritaEX-v0.6-Setup.exe'
           $expected = (Get-Content -LiteralPath "$setup.sha256" -Raw).Trim()
-          if ((Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ine '86ffd5f36deabb66a1e252dac24e9f473ee0d73e873d30de1be83ffec16c34b2' -or
+          # Verify the baseline payload against the checksum from its pinned run.
+          $oldExpected = (Get-Content -LiteralPath "$oldZip.sha256" -Raw).Trim()
+          if ($oldExpected -notmatch '^[A-Fa-f0-9]{64}$' -or
+              (Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ine $oldExpected -or
               $expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ine $expected) {
             throw 'Upgrade fixture payload hash mismatch'
           }
           7z x $oldZip -oD:\ks\baseline -y
           & "$env:GITHUB_WORKSPACE\packaging\windows\installer\test-kritaex-upgrade.ps1" `
-            -PreviousRoot 'D:\ks\baseline\krita-x64-5.4.0-prealpha-faf386c36ea7' `
+            -PreviousRoot 'D:\ks\baseline\krita-x64-5.4.0-prealpha-2f01b26137d1' `
             -Setup $setup -OutputDirectory D:\ks\upgrade
       - uses: actions/upload-artifact@v4
         if: always()

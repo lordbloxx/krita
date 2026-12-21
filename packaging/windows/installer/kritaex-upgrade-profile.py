@@ -21,7 +21,7 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 def clone_preset(data):
     if not data.startswith(PNG_SIGNATURE):
-        raise ValueError('The v0.4 seed is not a KPP PNG')
+        raise ValueError('The v0.5 seed is not a KPP PNG')
     out = bytearray(PNG_SIGNATURE)
     position = len(PNG_SIGNATURE)
     changed = False
@@ -32,14 +32,14 @@ def clone_preset(data):
             xml = zlib.decompress(chunk[8:])
             original = b'<Preset name="Krita EX Ink"'
             if changed or xml.count(original) != 1:
-                raise ValueError('Unexpected preset identity in the v0.4 seed')
+                raise ValueError('Unexpected preset identity in the v0.5 seed')
             xml = xml.replace(original, b'<Preset name="' + BRUSH.encode('ascii') + b'"', 1)
             chunk = b'preset\0\0' + zlib.compress(xml)
             changed = True
         out += struct.pack('>I', len(chunk)) + kind + chunk + struct.pack('>I', zlib.crc32(kind + chunk))
         position += length + 12
     if not changed:
-        raise ValueError('No compressed brush preset found in the v0.4 seed')
+        raise ValueError('No compressed brush preset found in the v0.5 seed')
     return bytes(out)
 
 

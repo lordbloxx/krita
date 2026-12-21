@@ -56,10 +56,10 @@ function Assert-ProfileOpens([string] $Root, [string] $Phase) {
     python $profileTest verify $profilePath $configPath $fixture
 }
 
-Assert-ProfileOpens $PreviousRoot 'v0.4 portable baseline'
+Assert-ProfileOpens $PreviousRoot 'v0.5 portable baseline'
 $installerLog = Join-Path $OutputDirectory 'upgrade-setup.log'
 $p = Start-Process -PassThru -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $install), ('/LOG="{0}"' -f $installerLog))
 if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Upgrade setup timed out' }
 if ($p.ExitCode -ne 0) { throw "Upgrade setup returned $($p.ExitCode)" }
-Assert-ProfileOpens $install 'v0.6 installed on v0.4 profile'
-Assert-ProfileOpens $install 'v0.6 restarted on v0.4 profile'
+Assert-ProfileOpens $install 'v0.6 installed on v0.5 profile'
+Assert-ProfileOpens $install 'v0.6 restarted on v0.5 profile'
