@@ -179,6 +179,9 @@ public static class KritaExSmokeWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowPos(
+        IntPtr h, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
 }
 '@
@@ -277,6 +280,49 @@ public static class KritaExSmokeWindow {
             } catch {
                 Add-Content -LiteralPath $firstRunLog -Value "Capture unavailable: $_"
                 Write-Warning "First-launch window capture unavailable: $_"
+            }
+        }
+        if ($launch.Label -eq 'first-launch') {
+            # Exercise the user's 1366x768 laptop work area and a smaller
+            # restored window, without minimizing to force a repaint.
+            [void][KritaExSmokeWindow]::ShowWindow($windowHandle, 9)
+            foreach ($target in @(@{Width=1366; Height=720}, @{Width=1000; Height=640})) {
+                if (![KritaExSmokeWindow]::SetWindowPos($windowHandle, [IntPtr]::Zero, 0, 0,
+                        $target.Width, $target.Height, 0x16)) {
+                    throw "Could not resize the installed workspace"
+                }
+                Start-Sleep -Milliseconds 800
+                $gui.Refresh()
+                if ($gui.HasExited -or !$gui.Responding) { throw "Workspace stopped responding after resize" }
+                $rect = [KritaExSmokeWindow+Rect]::new()
+                if (![KritaExSmokeWindow]::GetWindowRect($windowHandle, [ref]$rect)) { throw 'Resized geometry unavailable' }
+                $width = $rect.Right - $rect.Left
+                $height = $rect.Bottom - $rect.Top
+                if ($width -gt ($target.Width + 16) -or $height -gt ($target.Height + 16)) {
+                    throw "Workspace minimum size exceeds requested $($target.Width)x$($target.Height): ${width}x${height}"
+                }
+                $bitmap = [Drawing.Bitmap]::new($width, $height)
+                try {
+                    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                    try {
+                        $dc = $graphics.GetHdc()
+                        try { $ok = [KritaExSmokeWindow]::PrintWindow($windowHandle, $dc, 2) }
+                        finally { $graphics.ReleaseHdc($dc) }
+                    } finally { $graphics.Dispose() }
+                    if (!$ok) { throw 'Resized window did not return pixels' }
+                    $red = 0
+                    $colors = [Collections.Generic.HashSet[int]]::new()
+                    for ($y = 8; $y -lt ($height - 8); $y += 8) {
+                        for ($x = 8; $x -lt ($width - 8); $x += 8) {
+                            $pixel = $bitmap.GetPixel($x, $y)
+                            [void]$colors.Add($pixel.ToArgb())
+                            if ($pixel.R -gt 115 -and $pixel.R -gt ([Math]::Max($pixel.G, $pixel.B) + 40)) { ++$red }
+                        }
+                    }
+                    if ($colors.Count -lt 3 -or $red -lt 10) { throw "Blank project picker after resize to ${width}x${height}" }
+                    $bitmap.Save((Join-Path $OutputDirectory "installed-picker-${width}x${height}.png"), [Drawing.Imaging.ImageFormat]::Png)
+                    Write-Host "Responsive project picker at ${width}x${height}; red samples: $red"
+                } finally { $bitmap.Dispose() }
             }
         }
         # Get-Process discovers an existing child and may otherwise discard its

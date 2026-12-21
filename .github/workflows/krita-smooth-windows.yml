@@ -290,6 +290,7 @@ jobs:
             D:/ks/installer/uninstall.log
             D:/ks/installer/installed-version*.log
             D:/ks/installer/installed-first-launch.png
+            D:/ks/installer/installed-picker-*.png
   upgrade-profile:
     # A second clean VM keeps the upgrade fixture out of clean-start timings.
     needs: installer
