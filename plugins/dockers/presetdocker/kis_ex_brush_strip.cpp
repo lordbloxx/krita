@@ -503,11 +503,11 @@ void KisExBrushStrip::buildStrip()
             toggle->setFocus(Qt::OtherFocusReason);
         }
     };
-    setCollapsed(KisConfig(true).readEntry("KritaEXBrushCarouselCollapsed", false));
+    setCollapsed(KisConfig(true).readEntry("KritaEXCompactBrushCarouselCollapsed", true));
     connect(toggle, &QToolButton::clicked, this, [carriage, setCollapsed] {
         const bool collapsed = !carriage->isHidden();
         setCollapsed(collapsed);
-        KisConfig(false).writeEntry("KritaEXBrushCarouselCollapsed", collapsed);
+        KisConfig(false).writeEntry("KritaEXCompactBrushCarouselCollapsed", collapsed);
     });
 
     auto *controls = new QHBoxLayout;

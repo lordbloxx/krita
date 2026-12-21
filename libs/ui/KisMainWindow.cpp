@@ -214,13 +214,9 @@ public:
     {
         if (id.isNull()) this->id = QUuid::createUuid();
 
-        welcomeScroller = new QScrollArea();
-        welcomeScroller->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        welcomeScroller->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        welcomeScroller->setWidget(welcomePage);
-        welcomeScroller->setWidgetResizable(true);
-
-        widgetStack->addWidget(welcomeScroller);
+        // The project picker owns its scrolling. A second scroll area here
+        // produces competing size hints on small displays.
+        widgetStack->addWidget(welcomePage);
         widgetStack->addWidget(mdiArea);
         mdiArea->setTabsMovable(true);
         mdiArea->setActivationOrder(QMdiArea::ActivationHistoryOrder);
@@ -318,7 +314,6 @@ public:
 #ifndef Q_OS_HAIKU
     Digikam::ThemeManager *themeManager {nullptr};
 #endif
-    QScrollArea *welcomeScroller {nullptr};
     KisWelcomePageWidget *welcomePage {nullptr};
 
 
@@ -446,12 +441,22 @@ KisMainWindow::KisMainWindow(QUuid uuid)
 #endif
     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");
     // Migrate legacy layouts once, without resetting brushes, shortcuts or documents.
-    d->exDrawingWorkspacePending = !d->windowStateConfig.readEntry("KritaEXUnifiedLayout", false)
+    d->exDrawingWorkspacePending = d->windowStateConfig.readEntry("KritaEXCompactLayoutVersion", 0) < 2
         || (!d->windowStateConfig.hasKey("State") && !d->windowStateConfig.hasKey("ko_geometry"));
+    if (d->exDrawingWorkspacePending) {
+        KisConfig stageConfig(false);
+        stageConfig.setCanvasBorderColor(QColor(190, 190, 190));
+        stageConfig.setZoomMarginSize(24);
+        stageConfig.setHideScrollbars(true);
+    }
 
     setStandardToolBarMenuEnabled(true);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     setDockNestingEnabled(true);
+#ifdef Q_OS_WIN
+    // Dock animations compete with the OpenGL canvas during initial layout.
+    setAnimated(false);
+#endif
 #ifdef Q_OS_ANDROID
     // On Android, the animations for docks and menus are not only slow, but
     // also can cause crashes in some circumstances. Turning them off feels
@@ -1317,6 +1322,9 @@ KisView* KisMainWindow::addViewAndNotifyLoadingCompleted(KisDocument *document,
     KisView *view = KisPart::instance()->createView(document, d->viewManager, this);
     addView(view, subWindow);
 
+#ifdef Q_OS_WIN
+    scheduleExWindowRefresh();
+#endif
     Q_EMIT guiLoadingFinished();
 
 #ifdef Q_OS_ANDROID
@@ -1808,7 +1816,43 @@ void KisMainWindow::showEvent(QShowEvent *event)
         QTimer::singleShot(0, this, &KisMainWindow::slotShowDonationManagementDialog);
     }
 #endif
-    return KXmlGuiWindow::showEvent(event);
+    KXmlGuiWindow::showEvent(event);
+#ifdef Q_OS_WIN
+    scheduleExWindowRefresh();
+#endif
+}
+
+void KisMainWindow::changeEvent(QEvent *event)
+{
+    KXmlGuiWindow::changeEvent(event);
+#ifdef Q_OS_WIN
+    if (event->type() == QEvent::WindowStateChange && !isMinimized()) {
+        scheduleExWindowRefresh();
+    }
+#endif
+}
+
+void KisMainWindow::scheduleExWindowRefresh()
+{
+    // Run after Qt has completed the layout and exposed native child surfaces.
+    // Do not minimize or recreate the window, or perform a synchronous paint.
+    QTimer::singleShot(0, this, [this] {
+        if (!isVisible() || isMinimized()) return;
+        if (layout()) layout()->activate();
+        d->widgetStack->updateGeometry();
+        if (QWidget *page = d->widgetStack->currentWidget()) {
+            if (page->layout()) page->layout()->activate();
+            page->update();
+        }
+        if (auto *sub = d->mdiArea->activeSubWindow()) {
+            if (auto *view = qobject_cast<KisView *>(sub->widget())) {
+                if (view->canvasBase() && view->canvasBase()->canvasWidget()) {
+                    view->canvasBase()->canvasWidget()->update();
+                }
+            }
+        }
+        update();
+    });
 }
 
 void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, bool widgetIndexChanged)
@@ -1850,9 +1894,9 @@ void KisMainWindow::setMainWindowLayoutForCurrentMainWidget(int widgetIndex, boo
     }
     else {
         if (d->beforeExAnimationWorkspace.isEmpty()) setAutoSaveSettings(d->windowStateConfig, false);
-        if (d->exDrawingWorkspacePending && applyExDrawingWorkspace()) {
+        if ((widgetIndexChanged || d->exDrawingWorkspacePending) && applyExDrawingWorkspace()) {
             d->exDrawingWorkspacePending = false;
-            d->windowStateConfig.writeEntry("KritaEXUnifiedLayout", true);
+            d->windowStateConfig.writeEntry("KritaEXCompactLayoutVersion", 2);
             d->windowStateConfig.sync();
         }
         statusBar()->setVisible(KisConfig(true).showStatusBar());
@@ -1971,7 +2015,10 @@ void KisMainWindow::showWelcomeScreen(bool show)
 {
     const int currentIndex = show ? 0 : 1;
     if (d->widgetStack->currentIndex() != currentIndex) {
+#ifndef Q_OS_WIN
         setUpdatesEnabled(false);
+#endif
+        // On Windows retain updates while switching native canvas surfaces.
         // These have to be done in different sequence to avoid graphical
         // layout glitch during the switch.
         if (show) {
@@ -1981,7 +2028,11 @@ void KisMainWindow::showWelcomeScreen(bool show)
             d->widgetStack->setCurrentIndex(currentIndex);
             setMainWindowLayoutForCurrentMainWidget(currentIndex, true);
         }
+#ifndef Q_OS_WIN
         setUpdatesEnabled(true);
+#else
+        scheduleExWindowRefresh();
+#endif
     }
 }
 
@@ -2938,23 +2989,10 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
         dock->show();
     };
     placeDock(timeline, Qt::BottomDockWidgetArea);
-    if (auto *presets = dockWidget(QStringLiteral("KritaExBrushStrip"))) {
-        if (presets->isVisible() && !presets->isFloating() && dockWidgetArea(presets) == Qt::BottomDockWidgetArea) {
-            tabifyDockWidget(timeline, presets);
-        }
-    }
     timeline->raise();
-
-    auto *onionSkins = dockWidget(QStringLiteral("OnionSkinsDocker"));
-    if (onionSkins && onionSkins->isAreaAllowed(Qt::RightDockWidgetArea)) {
-        placeDock(onionSkins, Qt::RightDockWidgetArea);
-        if (auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"))) {
-            if (dockWidgetArea(colors) == Qt::RightDockWidgetArea && colors->isVisible() && !colors->isFloating()) {
-                tabifyDockWidget(colors, onionSkins);
-            }
-        }
-        onionSkins->raise();
-    }
+    // A real animation timeline, not a tab hidden behind brush presets.
+    resizeDocks({timeline}, {qBound(128, height() / 4, 205)}, Qt::Vertical);
+    // Onion-skin configuration remains available on demand via Dockers.
     d->exAnimationWorkspace->setChecked(true);
 }
 
@@ -2965,23 +3003,20 @@ bool KisMainWindow::applyExDrawingWorkspace()
     auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"));
     auto *layers = dockWidget(QStringLiteral("KisLayerBox"));
     auto *presets = dockWidget(QStringLiteral("KritaExBrushStrip"));
-    auto *palette = dockWidget(QStringLiteral("PaletteDocker"));
-    auto *mixer = dockWidget(QStringLiteral("DigitalMixer"));
 
     if (!tools || !colors || !layers || !presets ||
         !tools->isAreaAllowed(Qt::LeftDockWidgetArea) ||
         !colors->isAreaAllowed(Qt::RightDockWidgetArea) ||
         !layers->isAreaAllowed(Qt::RightDockWidgetArea) ||
-        !presets->isAreaAllowed(Qt::BottomDockWidgetArea)) {
+        !presets->isAreaAllowed(Qt::TopDockWidgetArea)) {
         return false; // Missing plugins must not leave a partially changed workspace.
     }
 
-    const bool usePalette = palette && palette->isAreaAllowed(Qt::RightDockWidgetArea);
-    const bool useMixer = mixer && mixer->isAreaAllowed(Qt::RightDockWidgetArea);
+    // The drawing concept keeps the stage unobstructed. Only the essential
+    // tool rail, compact brush controls and layers are visible by default.
+    // Other functional dockers remain accessible from the application menu.
     for (QDockWidget *dock : dockWidgets()) {
-        if (dock && dock != tools && dock != colors && dock != layers && dock != presets
-            && (!usePalette || dock != palette) && (!useMixer || dock != mixer)) {
-            // The remaining dockers retain their state and can be reopened from Settings.
+        if (dock && dock != tools && dock != layers && dock != presets) {
             dock->hide();
         }
     }
@@ -2993,23 +3028,22 @@ bool KisMainWindow::applyExDrawingWorkspace()
         dock->show();
     };
     placeDock(tools, Qt::LeftDockWidgetArea);
-    colors->setWindowTitle(i18nc("@title:window compact drawing workspace", "Color"));
     placeDock(colors, Qt::RightDockWidgetArea);
     placeDock(layers, Qt::RightDockWidgetArea);
     splitDockWidget(colors, layers, Qt::Vertical);
-    if (usePalette) {
-        placeDock(palette, Qt::RightDockWidgetArea);
-        tabifyDockWidget(colors, palette);
-    }
-    if (useMixer) {
-        mixer->setWindowTitle(i18nc("@title:window compact drawing workspace", "Mixer"));
-        placeDock(mixer, Qt::RightDockWidgetArea);
-        tabifyDockWidget(colors, mixer);
-    }
-    // Keep the wheel as the landing tab without taking away the separate
-    // native palette and mixer or weakening their canvas bindings.
-    colors->raise();
-    placeDock(presets, Qt::BottomDockWidgetArea);
+    colors->hide();
+    placeDock(presets, Qt::TopDockWidgetArea);
+    // Keep the tool buttons and the brush controls without redundant headers.
+    setDockerTitleBarVisible(tools, false);
+    setDockerTitleBarVisible(presets, false);
+    setDockerTitleBarVisible(layers, true);
+    const QString toolStyle = QStringLiteral(
+        "QDockWidget#ToolBox { background:#191919; border:0; }"
+        "QDockWidget#ToolBox QToolButton { border:1px solid transparent; border-radius:7px; padding:2px; }"
+        "QDockWidget#ToolBox QToolButton:checked { background:#98242a; border-color:#b92a32; }"
+        "QDockWidget#ToolBox QToolButton:hover { border-color:#e0353e; }");
+    if (tools->styleSheet() != toolStyle) tools->setStyleSheet(toolStyle);
+    resizeDocks({layers}, {qBound(190, width() / 5, 260)}, Qt::Horizontal);
     // Request a narrow starting width; Qt still enforces the dock's minimum
     // and leaves it freely resizable, including when all tools are expanded.
     const KConfigGroup toolBoxConfig(KSharedConfig::openConfig(), "KoToolBox");
@@ -3030,11 +3064,9 @@ bool KisMainWindow::applyExDrawingWorkspace()
                 }
             }
         }
-        // Give the color wheel an initial share of the sidebar instead of the
-        // minimum height left by the previous workspace. Both docks remain resizable.
-        const int sidebarHeight = qMax(300, height() - presets->sizeHint().height() - 88);
-        const int colorHeight = qBound(138, sidebarHeight * 45 / 100, 265);
-        resizeDocks({colors, layers}, {colorHeight, sidebarHeight - colorHeight}, Qt::Vertical);
+        // The brush strip is collapsed on a new/migrated profile; it can
+        // expand on demand without occupying the animation timeline area.
+        resizeDocks({presets}, {qMax(40, presets->minimumSizeHint().height())}, Qt::Vertical);
     }
 #endif
     return true;
@@ -3168,7 +3200,8 @@ void KisMainWindow::setActiveSubWindow(QWidget *window)
 void KisMainWindow::configChanged()
 {
     KisConfig cfg(true);
-    QMdiArea::ViewMode viewMode = (QMdiArea::ViewMode)cfg.readEntry<int>("mdi_viewmode", (int)QMdiArea::TabbedView);
+    // KritaEX has one stage with document tabs, never legacy MDI subwindows.
+    const QMdiArea::ViewMode viewMode = QMdiArea::TabbedView;
     d->mdiArea->setViewMode(viewMode);
     //Do it here to avoid the wrong icon briefly flashing
     customizeTabBar();
@@ -3210,17 +3243,8 @@ void KisMainWindow::configChanged()
 #endif
     d->actionManager()->updateGUI();
 
-    QString s = cfg.getMDIBackgroundColor();
-    KoColor c = KoColor::fromXML(s);
-    QBrush brush(c.toQColor());
-    d->mdiArea->setBackground(brush);
-
-    QString backgroundImage = cfg.getMDIBackgroundImage();
-    if (backgroundImage != "") {
-        QImage image(backgroundImage);
-        QBrush brush(image);
-        d->mdiArea->setBackground(brush);
-    }
+    // Old profile wallpapers and MDI background settings do not affect the stage.
+    d->mdiArea->setBackground(QBrush(QColor(190, 190, 190)));
 
     d->mdiArea->update();
 
@@ -3530,13 +3554,13 @@ void KisMainWindow::installKritaExChrome()
     chrome->setIconSize(QSize(21, 21));
     const auto updateChromeColors = [chrome] {
         const auto accent = qApp->palette().color(QPalette::Highlight);
-        const QColor base(QStringLiteral("#181011"));
+        const QColor base(QStringLiteral("#191919"));
         const auto tint = [&](qreal bias) { return KisPaintingTweaks::blendColors(base, accent, bias).name(); };
         // Use the same active accent as the welcome page, not the OS toolbar color.
         chrome->setStyleSheet(QStringLiteral(R"(
             QToolBar#KritaEXChrome {
-                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:0.50 #181011,stop:1 %2);
-                border: 0; border-bottom: 1px solid %3; padding: 4px 10px; spacing: 4px;
+                background: %1;
+                border: 0; border-bottom: 1px solid %3; padding: 2px 6px; spacing: 3px;
             }
             QLabel#KritaEXWordmark { color: #fff6f5; background: transparent; }
             QToolBar#KritaEXChrome QToolButton {
@@ -3547,7 +3571,7 @@ void KisMainWindow::installKritaExChrome()
             QToolBar#KritaEXChrome QToolButton:pressed,
             QToolBar#KritaEXChrome QToolButton:checked { background: %3; }
             QToolBar#KritaEXChrome QToolButton:focus { border-color: %4; }
-        )").arg(tint(0.78), tint(0.86), tint(0.52), accent.name()));
+        )").arg(base.name(), tint(0.86), tint(0.52), accent.name()));
     };
     connect(this, &KisMainWindow::themeChanged, chrome, updateChromeColors);
     connect(d->themeManager, &Digikam::ThemeManager::signalThemePreviewChanged, chrome, updateChromeColors);
@@ -3602,6 +3626,23 @@ void KisMainWindow::installKritaExChrome()
     zoom->setMenu(zoomMenu);
     documentLayout->addWidget(zoom);
     addDocumentAction(d->fullScreenMode);
+    // Real dock actions provide on-demand access without covering the stage.
+    if (auto *colors = dockWidget(QStringLiteral("ColorSelectorNg"))) {
+        auto *button = new QToolButton(documentControls);
+        button->setDefaultAction(colors->toggleViewAction());
+        button->setText(i18n("Color"));
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setAutoRaise(true);
+        documentLayout->addWidget(button);
+    }
+    if (auto *layers = dockWidget(QStringLiteral("KisLayerBox"))) {
+        auto *button = new QToolButton(documentControls);
+        button->setDefaultAction(layers->toggleViewAction());
+        button->setText(i18n("Layers"));
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setAutoRaise(true);
+        documentLayout->addWidget(button);
+    }
     auto *drawing = new QAction(KisIconUtils::loadIcon("freehand"),
                                 i18nc("@action:button", "Drawing"), this);
     drawing->setObjectName(QStringLiteral("KritaEXDrawingWorkspace"));
@@ -3745,7 +3786,19 @@ void KisMainWindow::initializeGeometry()
     // we first figure out some good default size and restore the x,y position. See bug 285804Z.
     KConfigGroup cfg = d->windowStateConfig;
     QByteArray geom = QByteArray::fromBase64(cfg.readEntry("ko_geometry", QByteArray()));
-    if (!restoreGeometry(geom)) {
+    const bool restored = restoreGeometry(geom);
+#ifdef Q_OS_WIN
+    const QRect available = this->screen()->availableGeometry();
+    // 1366x768 laptops need the full available work area. Correct undersized
+    // legacy geometry once; subsequent deliberate user resizing is preserved.
+    if (available.width() <= 1440 && available.height() <= 900 &&
+        (!restored || (d->exDrawingWorkspacePending && !isFullScreen()))) {
+        setWindowState((windowState() & ~Qt::WindowMinimized) | Qt::WindowMaximized);
+        d->fullScreenMode->setChecked(isFullScreen());
+        return;
+    }
+#endif
+    if (!restored) {
         QRect desk = this->screen()->availableGeometry();
 
         quint32 x = desk.x();

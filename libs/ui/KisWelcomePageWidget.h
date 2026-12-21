@@ -19,6 +19,8 @@ class QToolButton;
 class QLineEdit;
 class QSpinBox;
 class QButtonGroup;
+class QBoxLayout;
+class QResizeEvent;
 class KisMainWindow;
 
 class KRITAUI_EXPORT KisWelcomePageWidget : public QWidget
@@ -35,6 +37,7 @@ public Q_SLOTS:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -65,6 +68,8 @@ private:
     QLabel *m_emptyState {nullptr};
     bool m_dropActive {false};
     bool m_updatingTheme {false};
+    bool m_fixedStyleApplied {false};
+    QBoxLayout *m_configurationLayout {nullptr};
 };
 
 #endif

@@ -15,6 +15,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QResizeEvent>
+#include <QTimer>
+#include <QPointer>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -173,6 +176,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
 {
     setAcceptDrops(true);
     setObjectName(QStringLiteral("KritaEXProjectPicker"));
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
@@ -180,19 +184,21 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     dropFrameBorder = new QFrame(this);
     dropFrameBorder->setFrameShape(QFrame::NoFrame);
     auto *outer = new QVBoxLayout(dropFrameBorder);
-    outer->setContentsMargins(8, 4, 8, 8);
+    outer->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(dropFrameBorder);
 
     auto *scrollArea = new QScrollArea(dropFrameBorder);
     scrollArea->setObjectName(QStringLiteral("exProjectScroll"));
     scrollArea->setFrameShape(QFrame::NoFrame);
     scrollArea->setWidgetResizable(true);
+    scrollArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    scrollArea->setMinimumSize(0, 0);
     auto *scrollContents = new QWidget(scrollArea);
     auto *center = new QHBoxLayout(scrollContents);
-    center->setContentsMargins(12, 8, 12, 12);
+    center->setContentsMargins(10, 4, 10, 6);
     center->addStretch();
     auto *content = new QWidget(scrollContents);
-    content->setMaximumWidth(980);
+    content->setMaximumWidth(880);
     content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     center->addWidget(content, 10);
     center->addStretch();
@@ -200,14 +206,14 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     outer->addWidget(scrollArea);
 
     auto *body = new QVBoxLayout(content);
-    body->setContentsMargins(8, 6, 8, 6);
-    body->setSpacing(12);
+    body->setContentsMargins(8, 4, 8, 4);
+    body->setSpacing(8);
     body->addStretch(1);
 
     auto *brandRow = new QHBoxLayout;
     brandRow->addStretch();
     auto *brandIcon = new QLabel(content);
-    brandIcon->setPixmap(QApplication::windowIcon().pixmap(58, 58));
+    brandIcon->setPixmap(QApplication::windowIcon().pixmap(48, 48));
     brandRow->addWidget(brandIcon);
     auto *brand = new QLabel(QStringLiteral("Krita<span style='color:#f32732'>EX</span>"), content);
     brand->setObjectName(QStringLiteral("exProjectBrand"));
@@ -232,8 +238,8 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     m_animationMode->setToolTip(i18n("Frame-by-frame animation"));
     for (auto *mode : {drawingMode, m_animationMode}) {
         mode->setCheckable(true);
-        mode->setMinimumHeight(68);
-        mode->setIconSize(QSize(33, 33));
+        mode->setMinimumHeight(58);
+        mode->setIconSize(QSize(30, 30));
         mode->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         modeGroup->addButton(mode);
         modeRow->addWidget(mode, 1);
@@ -241,8 +247,9 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     drawingMode->setChecked(true);
     body->addLayout(modeRow);
 
-    auto *configuration = new QHBoxLayout;
-    configuration->setSpacing(14);
+    auto *configuration = new QBoxLayout(QBoxLayout::LeftToRight);
+    m_configurationLayout = configuration;
+    configuration->setSpacing(10);
     auto *optionsColumn = new QVBoxLayout;
     auto *optionsTitle = new QLabel(i18n("Project Settings"), content);
     optionsTitle->setObjectName(QStringLiteral("exProjectSection"));
@@ -250,9 +257,9 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     auto *options = new QFrame(content);
     options->setObjectName(QStringLiteral("exProjectPanel"));
     auto *grid = new QGridLayout(options);
-    grid->setContentsMargins(14, 12, 14, 12);
-    grid->setHorizontalSpacing(10);
-    grid->setVerticalSpacing(12);
+    grid->setContentsMargins(10, 8, 10, 8);
+    grid->setHorizontalSpacing(7);
+    grid->setVerticalSpacing(6);
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(4, 1);
 
@@ -334,8 +341,8 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     auto *presets = new QFrame(content);
     presets->setObjectName(QStringLiteral("exProjectPanel"));
     auto *presetsLayout = new QVBoxLayout(presets);
-    presetsLayout->setContentsMargins(8, 8, 8, 8);
-    presetsLayout->setSpacing(3);
+    presetsLayout->setContentsMargins(6, 5, 6, 5);
+    presetsLayout->setSpacing(2);
     struct ProjectPreset { QString text; int width; int height; int dpi; };
     const ProjectPreset projectPresets[] = {
         {i18n("Full HD (1920 × 1080)"), 1920, 1080, 72},
@@ -380,8 +387,8 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     actions->addStretch();
     m_newFile = createAction(content, QStringLiteral("exWelcomeNew"), i18n("Create Project"));
     m_openFile = createAction(content, QStringLiteral("exWelcomeOpen"), i18n("Open File"));
-    m_newFile->setMinimumWidth(230);
-    m_openFile->setMinimumWidth(140);
+    m_newFile->setMinimumWidth(188);
+    m_openFile->setMinimumWidth(120);
     actions->addWidget(m_newFile);
     actions->addWidget(m_openFile);
     actions->addStretch();
@@ -390,7 +397,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     m_recentPanel = new QFrame(content);
     m_recentPanel->setObjectName(QStringLiteral("exWelcomeRecents"));
     auto *recentLayout = new QVBoxLayout(m_recentPanel);
-    recentLayout->setContentsMargins(16, 12, 16, 10);
+    recentLayout->setContentsMargins(8, 6, 8, 6);
     recentLayout->setSpacing(4);
     auto *recentTitle = new QLabel(i18n("Recent Projects"), m_recentPanel);
     recentTitle->setObjectName(QStringLiteral("exWelcomeRecentsTitle"));
@@ -398,7 +405,7 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
     m_emptyState = new QLabel(i18n("No recent documents"), m_recentPanel);
     m_emptyState->setObjectName(QStringLiteral("exWelcomeEmpty"));
     m_emptyState->setAlignment(Qt::AlignCenter);
-    m_emptyState->setMinimumHeight(75);
+    m_emptyState->setMinimumHeight(34);
     recentLayout->addWidget(m_emptyState);
 
     auto *row = new QHBoxLayout;
@@ -591,6 +598,15 @@ void KisWelcomePageWidget::createProject()
     document->setModified(false);
     KisPart::instance()->addDocument(document);
     m_mainWindow->addViewAndNotifyLoadingCompleted(document);
+    // Fit the newly created project after the drawing/animation docks settle.
+    // Existing documents and their saved zoom are not modified.
+    const QPointer<KisMainWindow> window(m_mainWindow);
+    QTimer::singleShot(0, m_mainWindow, [window] {
+        if (!window) return;
+        if (auto *fit = window->viewManager()->actionManager()->actionByName(QStringLiteral("zoom_to_fit"))) {
+            if (fit->isEnabled()) fit->trigger();
+        }
+    });
 }
 
 void KisWelcomePageWidget::updateBackgroundSwatch()
@@ -610,8 +626,11 @@ void KisWelcomePageWidget::updateBackgroundSwatch()
 
 void KisWelcomePageWidget::slotUpdateThemeColors()
 {
-    if (m_updatingTheme || !m_newFile || !m_openFile || !m_recentFiles) return;
+    if (m_updatingTheme || m_fixedStyleApplied || !m_newFile || !m_openFile || !m_recentFiles) return;
     QScopedValueRollback<bool> guard(m_updatingTheme, true);
+    // The theme is fixed. Reapplying styles during PaletteChange can trigger
+    // recursive polishing/relayout while Windows exposes the first frame.
+    m_fixedStyleApplied = true;
     const QColor foreground(QStringLiteral("#f7f7f7"));
     m_newFile->setIcon(actionOutline(true, foreground));
     m_openFile->setIcon(actionOutline(false, foreground));
@@ -619,16 +638,16 @@ void KisWelcomePageWidget::slotUpdateThemeColors()
         "QWidget#KritaEXProjectPicker { background:#161616; color:#f5f5f5; }"
         "QScrollArea#exProjectScroll, QScrollArea#exProjectScroll > QWidget > QWidget { background:#161616; border:none; }"
         "QLabel { color:#eeeeee; }"
-        "QLabel#exProjectBrand { font-size:42px; font-weight:700; }"
-        "QLabel#exProjectHeading { font-size:22px; font-weight:600; }"
+        "QLabel#exProjectBrand { font-size:36px; font-weight:700; }"
+        "QLabel#exProjectHeading { font-size:20px; font-weight:600; }"
         "QLabel#exProjectSection, QLabel#exWelcomeRecentsTitle { font-size:16px; font-weight:600; }"
         "QFrame#exProjectPanel { background:#202020; border:1px solid #333333; border-radius:14px; }"
-        "QToolButton#exDrawingMode, QToolButton#exAnimationMode { background:#222222; border:1px solid #393939; border-radius:16px; font-size:16px; font-weight:600; padding:8px 14px; }"
+        "QToolButton#exDrawingMode, QToolButton#exAnimationMode { background:#222222; border:1px solid #393939; border-radius:16px; font-size:16px; font-weight:600; padding:6px 12px; }"
         "QToolButton#exDrawingMode:checked, QToolButton#exAnimationMode:checked { background:#7d2025; border:2px solid #f32732; }"
         "QToolButton#exDrawingMode:hover, QToolButton#exDrawingMode:focus, QToolButton#exAnimationMode:hover, QToolButton#exAnimationMode:focus { border:1px solid #f32732; }"
-        "QLineEdit, QSpinBox { background:#292929; color:#ffffff; border:1px solid #3c3c3c; border-radius:8px; padding:6px 8px; }"
+        "QLineEdit, QSpinBox { background:#292929; color:#ffffff; border:1px solid #3c3c3c; border-radius:8px; padding:4px 6px; }"
         "QLineEdit:focus, QSpinBox:focus { border-color:#f32732; }"
-        "QPushButton#exProjectPreset { text-align:left; color:#f5f5f5; background:transparent; border:1px solid transparent; border-radius:7px; padding:6px 9px; }"
+        "QPushButton#exProjectPreset { text-align:left; color:#f5f5f5; background:transparent; border:1px solid transparent; border-radius:7px; padding:4px 7px; }"
         "QPushButton#exProjectPreset:checked { background:#902028; border-color:#ad3039; }"
         "QPushButton#exProjectPreset:hover, QPushButton#exProjectPreset:focus { border-color:#f32732; }"
         "QToolButton#exWelcomeNew, QToolButton#exWelcomeOpen { border:1px solid #444444; border-radius:13px; font-size:15px; font-weight:600; padding:7px 12px; }"
@@ -651,6 +670,19 @@ void KisWelcomePageWidget::paintEvent(QPaintEvent *)
     if (m_dropActive) {
         painter.setPen(QPen(QColor(QStringLiteral("#f32732")), 2, Qt::DashLine));
         painter.drawRoundedRect(QRectF(rect()).adjusted(6, 6, -6, -6), 10, 10);
+    }
+}
+
+void KisWelcomePageWidget::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!m_configurationLayout) return;
+    // When the window is not maximized, stack project settings above presets
+    // instead of forcing the whole picker wider than the available client area.
+    const auto direction = event->size().width() < 760
+        ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+    if (m_configurationLayout->direction() != direction) {
+        m_configurationLayout->setDirection(direction);
     }
 }
 

@@ -430,6 +430,7 @@ protected:
     void closeEvent(QCloseEvent * e) override;
     void resizeEvent(QResizeEvent * e) override;
     void showEvent(QShowEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
     // QWidget overrides
     void dragMoveEvent(QDragMoveEvent *event) override;
@@ -480,6 +481,7 @@ private:
 
     void setMainWindowLayoutForCurrentMainWidget(int widgetIndex, bool widgetIndexChanged);
     bool applyExDrawingWorkspace();
+    void scheduleExWindowRefresh();
     void setExAnimationWorkspace(bool enabled);
     void applyCanvasThemePalette(const QPalette &palette);
     void adjustLayoutForWelcomePage();
