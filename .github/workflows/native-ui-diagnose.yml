@@ -1,0 +1,61 @@
+name: KritaEX native UI diagnose
+on:
+  push:
+    branches: [krita-ex-v0.7-diag]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50948375899
+          name: Krita-EX-win-x64
+          path: D:/ks/inputs
+      - name: Run the native UI smoke with Qt logging on stderr
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          7z x D:\ks\inputs\Krita-EX-win-x64.zip -oD:\ks\smoke -y | Out-Null
+          $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
+          "krita.exe found: $($exe.Count) at $($exe.FullName)"
+          $launcher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'KritaEX.exe'
+          $env:APPDATA = 'D:\ks\native-profile\Roaming'
+          $env:LOCALAPPDATA = 'D:\ks\native-profile\Local'
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          $env:QT_LOGGING_TO_CONSOLE = '1'
+          $ui = 'D:\ks\native-ui'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA,$ui | Out-Null
+          $env:KRITAEX_NATIVE_UI_SMOKE = $ui
+          $t0 = Get-Date
+          $p = Start-Process -PassThru -FilePath $launcher -WorkingDirectory (Split-Path $launcher -Parent) -ArgumentList '--nosplash' -RedirectStandardOutput "$ui\stdout.log" -RedirectStandardError "$ui\stderr.log"
+          if (!$p.WaitForExit(180000)) { $p.Kill($true); "TIMED OUT" }
+          "EXIT CODE: $($p.ExitCode)  (elapsed $([int]((Get-Date)-$t0).TotalSeconds)s)"
+          "::group::stderr.log"; Get-Content "$ui\stderr.log" -Tail 300; "::endgroup::"
+          "::group::stdout.log"; Get-Content "$ui\stdout.log" -Tail 100; "::endgroup::"
+          "::group::captures produced"; Get-ChildItem $ui | Select-Object Name,Length | Format-Table | Out-String; "::endgroup::"
+          "::group::Windows application error events"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$t0.AddMinutes(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error','Windows Error Reporting','.NET Runtime' } |
+            ForEach-Object { "[$($_.TimeCreated)] $($_.ProviderName)"; $_.Message; '' }
+          "::endgroup::"
+          "::group::profile logs"
+          Get-ChildItem D:\ks\native-profile -Recurse -File -Include *.log,*.txt -ErrorAction SilentlyContinue | ForEach-Object {
+            "== $($_.FullName)"; Get-Content $_.FullName -Tail 80
+          }
+          "::endgroup::"
+          "::group::debugger availability"
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers' -ErrorAction SilentlyContinue | Select-Object FullName
+          Get-ChildItem D:\ks\smoke -Recurse -Filter *.pdb -ErrorAction SilentlyContinue | Select-Object -First 5 FullName
+          "::endgroup::"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ui-diagnose
+          path: D:/ks/native-ui/
+          if-no-files-found: warn
