@@ -679,6 +679,25 @@ KisMainWindow::KisMainWindow(QUuid uuid)
 
     d->viewManager->updateGUI();
     d->viewManager->updateIcons();
+#ifdef Q_OS_WIN
+    // Reserve the familiar Windows redo shortcut; do not discard unrelated custom keys.
+    const QKeySequence redoKey(Qt::CTRL | Qt::Key_Y);
+    const QKeySequence alternateRedo(Qt::CTRL | Qt::SHIFT | Qt::Key_Z);
+    for (QAction *action : actionCollection()->actions()) {
+        if (action == d->redo) continue;
+        auto keys = action->shortcuts();
+        if (keys.removeAll(redoKey)) action->setShortcuts(keys);
+        auto defaults = action->property("defaultShortcuts").value<QList<QKeySequence>>();
+        if (defaults.removeAll(redoKey)) action->setProperty("defaultShortcuts", QVariant::fromValue(defaults));
+    }
+    auto redoKeys = d->redo->shortcuts();
+    redoKeys.removeAll(redoKey);
+    redoKeys.removeAll(alternateRedo);
+    redoKeys.prepend(alternateRedo);
+    redoKeys.prepend(redoKey);
+    d->redo->setProperty("defaultShortcuts", QVariant::fromValue(QList<QKeySequence>{redoKey, alternateRedo}));
+    d->redo->setShortcuts(redoKeys);
+#endif
 
     QTimer::singleShot(1000, Qt::CoarseTimer, this, SLOT(checkSanity()));
 
@@ -3713,7 +3732,7 @@ void KisMainWindow::installKritaExChrome()
             documentLayout->addWidget(button);
         }
     };
-    addPanelButton(QStringLiteral("ColorSelectorNg"), i18n("Color"));
+    addPanelButton(QStringLiteral("ColorSelectorNg"), i18n("Color Wheel"));
     addPanelButton(QStringLiteral("sharedtooldocker"), i18n("Tool Options"));
     // Explicit restore buttons: if a panel was hidden with canvas-only mode or
     // an old shortcut, the user can always recover it.

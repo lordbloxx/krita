@@ -45,7 +45,10 @@ private:
     QMetaObject::Connection m_presetConnection;
     QMetaObject::Connection m_toolConnection;
     QMetaObject::Connection m_correctorConnection;
+    QMetaObject::Connection m_correctorQualityConnection;
     QPointer<KoToolBase> m_correctorTool;
+    KisDoubleSliderSpinBox *m_correctorStrength = nullptr;
+    QToolButton *m_color = nullptr;
     KisDoubleSliderSpinBox *m_size = nullptr;
     KisDoubleSliderSpinBox *m_opacity = nullptr;
     KisDoubleSliderSpinBox *m_flow = nullptr;

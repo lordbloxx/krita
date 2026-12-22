@@ -5,6 +5,9 @@
 #include <QApplication>
 #include <QEvent>
 #include <QComboBox>
+#include <QColorDialog>
+#include <QIcon>
+#include <QPixmap>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -117,6 +120,29 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     layout->setContentsMargins(0, 2, 0, 1);
     layout->setSpacing(6);
 
+    m_color = new QToolButton(bar);
+    m_color->setObjectName(QStringLiteral("KritaExForegroundColor"));
+    m_color->setText(i18n("Color"));
+    m_color->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_color->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_color->setToolTip(i18n("Choose the current drawing color"));
+    m_color->setIconSize(QSize(30, 18));
+    layout->addWidget(m_color);
+    connect(m_color, &QToolButton::clicked, this, [this] {
+        auto *resources = brushResources();
+        if (!resources) return;
+        const QColor selected = QColorDialog::getColor(resources->fgColor().toQColor(), this, i18n("Drawing color"), QColorDialog::DontUseNativeDialog);
+        if (selected.isValid()) {
+            // Keep the current color space rather than forcing the document to sRGB.
+            if (auto *current = brushResources()) {
+                KoColor color = current->fgColor();
+                color.fromQColor(selected);
+                current->setFGColor(color);
+                syncBrushControls();
+            }
+        }
+    });
+
     m_size = new KisDoubleSliderSpinBox(bar);
     m_size->setObjectName(QStringLiteral("KritaExBrushSize"));
     m_size->setAccessibleName(i18n("Brush size"));
@@ -173,6 +199,23 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     m_brushSettingsToggle->setFocusPolicy(Qt::StrongFocus);
     buttons->addWidget(m_brushSettingsToggle);
     layout->addLayout(buttons);
+    m_correctorStrength = new KisDoubleSliderSpinBox(bar);
+    m_correctorStrength->setObjectName(QStringLiteral("KritaExCorrectorStrength"));
+    m_correctorStrength->setAccessibleName(i18n("Corrector strength"));
+    m_correctorStrength->setPrefix(i18n("Strength: "));
+    m_correctorStrength->setRange(3.0, 1000.0, 0);
+    m_correctorStrength->setExponentRatio(3.0);
+    m_correctorStrength->setSingleStep(1.0);
+    m_correctorStrength->setBlockUpdateSignalOnDrag(false);
+    m_correctorStrength->setEnabled(false);
+    layout->addWidget(m_correctorStrength);
+    connect(m_correctorStrength, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+        if (!m_correctorTool) return;
+        // Both distances use the existing weighted smoothing implementation.
+        // A single strength value avoids exposing speed-dependent internals.
+        m_correctorTool->setProperty("smoothnessQualityWeightedMin", qRound(value));
+        m_correctorTool->setProperty("smoothnessQualityWeightedMax", qRound(value));
+    });
 
     connect(m_corrector, &QToolButton::clicked, this, [this](bool checked) {
         bindCorrectorToActiveTool();
@@ -231,6 +274,14 @@ void KisExBrushStrip::syncBrushControls()
 {
     if (!m_size || !m_opacity || !m_flow) return;
     auto *resources = brushResources();
+    if (m_color) {
+        m_color->setEnabled(resources != nullptr);
+        if (resources) {
+            QPixmap swatch(30, 18);
+            swatch.fill(resources->fgColor().toQColor());
+            m_color->setIcon(QIcon(swatch));
+        }
+    }
     const bool hasPreset = resources && resources->currentPreset();
     m_size->setEnabled(hasPreset);
     m_opacity->setEnabled(hasPreset);
@@ -267,10 +318,12 @@ void KisExBrushStrip::bindCorrectorToActiveTool()
 
     if (brush != m_correctorTool.data()) {
         disconnect(m_correctorConnection);
+        disconnect(m_correctorQualityConnection);
         m_correctorTool = brush;
         if (brush) {
             // Tool implementation lives in a different plugin; use its published Qt property and notify signal.
             m_correctorConnection = connect(brush, SIGNAL(smoothingTypeChanged()), this, SLOT(syncCorrector()));
+            m_correctorQualityConnection = connect(brush, SIGNAL(smoothnessQualityChanged()), this, SLOT(syncCorrector()));
         }
     }
     syncCorrector();
@@ -283,6 +336,13 @@ void KisExBrushStrip::syncCorrector()
     m_corrector->setEnabled(bool(m_correctorTool));
     m_corrector->setChecked(m_correctorTool &&
                             m_correctorTool->property("smoothingType").toInt() == KisSmoothingOptions::WEIGHTED_SMOOTHING);
+    if (m_correctorStrength) {
+        const QSignalBlocker strengthBlock(m_correctorStrength);
+        m_correctorStrength->setEnabled(m_corrector->isChecked());
+        if (m_correctorTool) {
+            m_correctorStrength->setValue(m_correctorTool->property("smoothnessQualityWeightedMax").toInt());
+        }
+    }
 }
 
 void KisExBrushStrip::buildStrip()
@@ -393,7 +453,7 @@ void KisExBrushStrip::setCanvas(KoCanvasBase *canvas)
                 syncPreset();
             }
             if (key == KoCanvasResource::CurrentPaintOpPreset || key == KoCanvasResource::Size
-                || key == KoCanvasResource::Opacity || key == KoCanvasResource::Flow) {
+                || key == KoCanvasResource::Opacity || key == KoCanvasResource::Flow || key == KoCanvasResource::ForegroundColor) {
                 syncBrushControls();
             }
         });
