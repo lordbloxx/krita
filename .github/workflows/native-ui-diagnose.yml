@@ -53,6 +53,24 @@ jobs:
           Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers' -ErrorAction SilentlyContinue | Select-Object FullName
           Get-ChildItem D:\ks\smoke -Recurse -Filter *.pdb -ErrorAction SilentlyContinue | Select-Object -First 5 FullName
           "::endgroup::"
+      - name: Plain start and normal quit (no smoke)
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
+          $launcher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'KritaEX.exe'
+          $env:APPDATA = 'D:\ks\plain-profile\Roaming'
+          $env:LOCALAPPDATA = 'D:\ks\plain-profile\Local'
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          Remove-Item Env:KRITAEX_NATIVE_UI_SMOKE -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA,D:\ks\plain | Out-Null
+          $p = Start-Process -PassThru -FilePath $exe[0].FullName -WorkingDirectory $exe[0].DirectoryName -ArgumentList '--nosplash' -RedirectStandardError D:\ks\plain\stderr.log -RedirectStandardOutput D:\ks\plain\stdout.log
+          Start-Sleep -Seconds 25
+          "alive before close: $(!$p.HasExited)"
+          $null = $p.CloseMainWindow()
+          if (!$p.WaitForExit(60000)) { $p.Kill($true); "QUIT TIMED OUT (killed)" }
+          "PLAIN QUIT EXIT CODE: $($p.ExitCode)"
+          Get-Content D:\ks\plain\stderr.log -Tail 15
       - uses: actions/upload-artifact@v4
         if: always()
         with:
