@@ -19,6 +19,10 @@
 #include <QActionGroup>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScreen>
+#include <QStyle>
 
 #include "krita_utils.h"
 #include "kis_canvas2.h"
@@ -65,6 +69,7 @@ KisAnimTimelineDockerTitlebar::KisAnimTimelineDockerTitlebar(QWidget* parent) :
     KisUtilityTitleBar(new QLabel(i18n("Animation Timeline"), parent), parent)
 {
     setFocusPolicy(Qt::ClickFocus);
+    widgetAreaLayout->setSpacing(2);
 
     // Transport Controls...
     transport = new KisTransportControls(this);
@@ -147,6 +152,7 @@ KisAnimTimelineDockerTitlebar::KisAnimTimelineDockerTitlebar(QWidget* parent) :
 
         // Onion skins menu.
         btnOnionSkinsMenu = new QToolButton(this);
+        btnOnionSkinsMenu->setObjectName(QStringLiteral("KritaEXOnionMenu"));
         btnOnionSkinsMenu->setIcon(KisIconUtils::loadIcon("onion_skin_options"));
         btnOnionSkinsMenu->setToolTip(i18n("Show Onion skins docker"));
         btnOnionSkinsMenu->setIconSize(QSize(22, 22));
@@ -290,6 +296,25 @@ KisAnimTimelineDockerTitlebar::KisAnimTimelineDockerTitlebar(QWidget* parent) :
 
         widgetAreaLayout->addWidget(widget);
     }
+
+    // The complete command row must not impose its natural minimum width on
+    // the main window. Keep every command reachable by horizontal scrolling.
+    QWidget *commands = widgetArea();
+    auto *scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("KritaEXTimelineCommands"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    const int commandHeight = qMax(32, commands->sizeHint().height());
+    scroll->setFixedHeight(commandHeight + style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, scroll));
+    if (QLayoutItem *oldItem = layout()->replaceWidget(commands, scroll)) {
+        delete oldItem;
+        scroll->setWidget(commands);
+    } else {
+        delete scroll;
+    }
 }
 
 
@@ -368,9 +393,27 @@ KisAnimTimelineDocker::KisAnimTimelineDocker()
     connect(m_d->titlebar->btnOnionSkinsMenu, &QToolButton::released, this, [this](){
         if (m_d->mainWindow) {
             QDockWidget *docker = m_d->mainWindow->dockWidget("OnionSkinsDocker");
-            if (docker) {
-                docker->setVisible(!docker->isVisible());
+            if (!docker) return;
+            if (docker->isVisible()) {
+                docker->hide();
+                return;
             }
+            // Onion controls are transient: opening them must not consume any
+            // of the document's layout space or change the main window size.
+            docker->setFloating(true);
+            docker->setAllowedAreas(Qt::NoDockWidgetArea);
+            docker->setFeatures(QDockWidget::DockWidgetClosable);
+            docker->resize(qMax(240, docker->minimumSizeHint().width()),
+                           qMax(200, docker->sizeHint().height()));
+            const QRect available = m_d->mainWindow->screen()->availableGeometry();
+            docker->move(qBound(available.left(),
+                                m_d->mainWindow->frameGeometry().right() - docker->width() - 16,
+                                qMax(available.left(), available.right() - docker->width())),
+                         qBound(available.top(),
+                                m_d->mainWindow->frameGeometry().top() + 65,
+                                qMax(available.top(), available.bottom() - docker->height())));
+            docker->show();
+            docker->raise();
         }
     });
 

@@ -1971,18 +1971,54 @@ void KisMainWindow::runExNativeUiSmoke(const QString &directory)
                         fail(QStringLiteral("Animation panels or stage missing")); return;
                     }
                     showNormal();
-                    resize(qMin(1000, screen()->availableGeometry().width()), qMin(640, screen()->availableGeometry().height()));
-                    QTimer::singleShot(600, this, [this, capture, validate, fail] {
+                    const QSize smallTarget(qMin(1000, screen()->availableGeometry().width()),
+                                            qMin(640, screen()->availableGeometry().height()));
+                    resize(smallTarget);
+                    QTimer::singleShot(600, this, [this, capture, validate, fail, smallTarget] {
                         if (!validate(true) || !capture(QStringLiteral("animation-small"))) {
                             fail(QStringLiteral("Small window lost essential panels")); return;
                         }
-                        qInfo() << "KritaEX native UI passed";
-                        // Quit the way a user does: close the window so the open
-                        // documents and canvases are torn down in order. Exiting the
-                        // event loop directly crashes during static destruction.
-                        d->mdiArea->closeAllSubWindows();
-                        QTimer::singleShot(0, this, [this] { close(); });
-                        QTimer::singleShot(15000, qApp, [] { QCoreApplication::exit(0); });
+                        if (width() > smallTarget.width() || height() > smallTarget.height()) {
+                            fail(QStringLiteral("Animation refuses compact window size")); return;
+                        }
+                        const QSize stableSize = size();
+                        auto *onionButton = findChild<QToolButton *>(QStringLiteral("KritaEXOnionMenu"));
+                        auto *onion = dockWidget(QStringLiteral("OnionSkinsDocker"));
+                        if (!onionButton || !onion || !d->exAnimationWorkspace->isEnabled()) {
+                            fail(QStringLiteral("Animation controls unavailable")); return;
+                        }
+                        auto *timer = new QTimer(this);
+                        timer->setInterval(180);
+                        connect(timer, &QTimer::timeout, this,
+                                [this, timer, stableSize, validate, fail, onionButton, onion, step = 0]() mutable {
+                            const bool animation = step >= 20 || step % 2 == 0;
+                            if (size() != stableSize || !validate(animation)) {
+                                qCritical() << "Expected window" << stableSize << "actual" << size() << "step" << step;
+                                timer->stop();
+                                fail(QStringLiteral("Workspace switch resized window or lost panels")); return;
+                            }
+                            if (step < 20) {
+                                d->exAnimationWorkspace->trigger();
+                            } else if (step == 20) {
+                                onionButton->click();
+                            } else if (step == 21) {
+                                if (!onion->isVisible() || !onion->isFloating()) {
+                                    timer->stop(); fail(QStringLiteral("Onion panel did not open independently")); return;
+                                }
+                                onionButton->click();
+                            } else {
+                                timer->stop();
+                                timer->deleteLater();
+                                if (onion->isVisible()) { fail(QStringLiteral("Onion panel did not close")); return; }
+                                qInfo() << "KritaEX native UI passed: 20 workspace switches and onion panel";
+                                // Close documents and window in their usual teardown order.
+                                d->mdiArea->closeAllSubWindows();
+                                QTimer::singleShot(0, this, [this] { close(); });
+                                QTimer::singleShot(15000, qApp, [] { QCoreApplication::exit(0); });
+                            }
+                            ++step;
+                        });
+                        timer->start();
                     });
                 });
             });
@@ -3114,7 +3150,11 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
     d->exAnimationWorkspace->setChecked(enabled);
     if (!timeline) return;
     if (enabled) {
-        // Only the timeline changes between the two modes. Never restore old dock states.
+        // Let the timeline span the full window rather than adding its
+        // minimum width to the widths of both sidebars.
+        setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
+        setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
+        // Never restore old dock states when changing modes.
         if (dockWidgetArea(timeline) != Qt::BottomDockWidgetArea || timeline->isFloating()) {
             timeline->setFloating(false);
             removeDockWidget(timeline);
@@ -3124,6 +3164,9 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
         resizeDocks({timeline}, {qBound(120, height() / 4, 180)}, Qt::Vertical);
     } else {
         timeline->hide();
+        if (auto *onion = dockWidget(QStringLiteral("OnionSkinsDocker"))) onion->hide();
+        setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+        setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     }
     scheduleExWindowRefresh();
 }

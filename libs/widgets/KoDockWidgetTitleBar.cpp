@@ -290,7 +290,7 @@ QSize KoDockWidgetTitleBar::sizeHint() const
      * purely on its size hint, ignoring its visiblity, so
      * we should account for that in the size hint itself
      */
-    return isVisible() ? QWidget::sizeHint() : QSize();
+    return isVisible() ? QWidget::sizeHint().expandedTo(QSize(0, 0)) : QSize(0, 0);
 }
 
 //have to include this because of Q_PRIVATE_SLOT
