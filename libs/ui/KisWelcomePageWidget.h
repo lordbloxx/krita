@@ -62,6 +62,8 @@ private:
     QSpinBox *m_projectWidth {nullptr};
     QSpinBox *m_projectHeight {nullptr};
     QSpinBox *m_projectDpi {nullptr};
+    QSpinBox *m_projectFps {nullptr};
+    QSpinBox *m_projectFrames {nullptr};
     QColor m_backgroundColor {Qt::white};
     QFrame *m_recentPanel {nullptr};
     QListView *m_recentFiles {nullptr};

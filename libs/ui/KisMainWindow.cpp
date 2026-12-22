@@ -760,7 +760,8 @@ KisMainWindow::KisMainWindow(QUuid uuid)
         tabBar->setElideMode(Qt::ElideRight);
         // load customized tab style
         customizeTabBar();
-        tabBar->setExpanding(true);
+        tabBar->setExpanding(false);
+        tabBar->setUsesScrollButtons(true);
         tabBar->setAcceptDrops(true);
         tabBar->setChangeCurrentOnDrag(true);
 
@@ -1158,6 +1159,21 @@ void KisMainWindow::customizeTabBar()
         closeButtonHoverColor = QStringLiteral("#777777");
     }
     QString tabStyleSheet = QStringLiteral(R"(
+            QTabBar::tab {
+                background: #252525;
+                color: #dddddd;
+                border: 0;
+                border-bottom: 2px solid transparent;
+                padding: 5px 9px;
+                min-width: 56px;
+                max-width: 200px;
+            }
+            QTabBar::tab:selected {
+                background: #353535;
+                color: #ffffff;
+                border-bottom: 2px solid #bcbcbc;
+            }
+            QTabBar::tab:hover:!selected { background: #303030; }
             QTabBar::close-button {
                 image: url(%1);
                 padding: 1.5px;
@@ -3689,6 +3705,8 @@ void KisMainWindow::installKritaExChrome()
         button->setDefaultAction(action);
         documentLayout->addWidget(button);
     };
+    addDocumentAction(actionCollection()->action(QStringLiteral("file_new")));
+    addDocumentAction(actionCollection()->action(QStringLiteral("file_open")));
     addDocumentAction(d->saveAction);
     addDocumentAction(d->undo);
     addDocumentAction(d->redo);

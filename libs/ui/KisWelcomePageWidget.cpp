@@ -331,6 +331,34 @@ KisWelcomePageWidget::KisWelcomePageWidget(QWidget *parent)
             updateBackgroundSwatch();
         }
     });
+    // Animation is one project type, with timing configured before creation.
+    auto *timing = new QWidget(options);
+    auto *timingLayout = new QGridLayout(timing);
+    timingLayout->setContentsMargins(0, 0, 0, 0);
+    timingLayout->setColumnStretch(1, 1);
+    timingLayout->setColumnStretch(3, 1);
+    m_projectFps = new QSpinBox(timing);
+    m_projectFps->setObjectName(QStringLiteral("exProjectFps"));
+    m_projectFps->setRange(1, 60);
+    m_projectFps->setValue(12);
+    m_projectFps->setAccessibleName(i18n("Frames per second"));
+    m_projectFrames = new QSpinBox(timing);
+    m_projectFrames->setObjectName(QStringLiteral("exProjectFrames"));
+    m_projectFrames->setRange(1, 10000);
+    m_projectFrames->setValue(24);
+    m_projectFrames->setAccessibleName(i18n("Initial frame count"));
+    auto *fpsLabel = new QLabel(i18n("FPS"), timing);
+    fpsLabel->setBuddy(m_projectFps);
+    auto *framesLabel = new QLabel(i18n("Frames"), timing);
+    framesLabel->setBuddy(m_projectFrames);
+    timingLayout->addWidget(fpsLabel, 0, 0);
+    timingLayout->addWidget(m_projectFps, 0, 1);
+    timingLayout->addWidget(framesLabel, 0, 2);
+    timingLayout->addWidget(m_projectFrames, 0, 3);
+    grid->addWidget(timing, 4, 0, 1, 5);
+    timing->setVisible(m_animationMode->isChecked());
+    connect(m_animationMode, &QToolButton::toggled, timing, &QWidget::setVisible);
+
     optionsColumn->addWidget(options, 1);
     configuration->addLayout(optionsColumn, 3);
 
@@ -591,9 +619,9 @@ void KisWelcomePageWidget::createProject()
             return;
         }
         layer->setPinnedToTimeline(true);
-        image->animationInterface()->setFramerate(24);
+        image->animationInterface()->setFramerate(m_projectFps->value());
         image->animationInterface()->setDocumentRangeStartFrame(0);
-        image->animationInterface()->setDocumentRangeEndFrame(59);
+        image->animationInterface()->setDocumentRangeEndFrame(m_projectFrames->value() - 1);
     }
     document->setModified(false);
     KisPart::instance()->addDocument(document);
