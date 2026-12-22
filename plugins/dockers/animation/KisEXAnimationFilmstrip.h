@@ -28,6 +28,7 @@ private:
     class Frames;
     void refresh();
     void changePage(int page);
+    int nextBlankFrame() const;
     void addBlankFrame();
     void updateControls();
     Frames *m_model;

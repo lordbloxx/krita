@@ -364,8 +364,8 @@ KisAnimTimelineDocker::KisAnimTimelineDocker()
     modes->setObjectName(QStringLiteral("KritaEXAnimationTimelineModes"));
     modes->setAccessibleName(i18n("Timeline view"));
     modes->setExpanding(false);
-    modes->addTab(i18nc("@title:tab", "Classic Timeline"));
-    modes->addTab(i18nc("@title:tab", "Frame Strip"));
+    modes->addTab(i18nc("@title:tab", "Timeline"));
+    modes->addTab(i18nc("@title:tab", "Frames"));
     layout->addWidget(modes);
     auto *views = new QStackedWidget(timeline);
     views->addWidget(m_d->framesView);
@@ -373,7 +373,7 @@ KisAnimTimelineDocker::KisAnimTimelineDocker()
     layout->addWidget(views);
     setWidget(timeline);
 
-    const int initialMode = KisConfig(true).readEntry(QStringLiteral("KritaEXTimelineFilmstrip"), false) ? 1 : 0;
+    const int initialMode = KisConfig(true).readEntry(QStringLiteral("KritaEXTimelineFilmstrip"), true) ? 1 : 0;
     modes->setCurrentIndex(initialMode);
     views->setCurrentIndex(initialMode);
     connect(modes, &QTabBar::currentChanged, this, [views](int mode) {

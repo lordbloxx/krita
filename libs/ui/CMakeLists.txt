@@ -450,6 +450,8 @@ set(kritaui_LIB_SRCS
     KisImportUserFeedbackInterface.cpp
     kis_async_action_feedback.cpp
     KisMainWindow.cpp
+    KisExSettingsDialog.cpp
+    KisExDiscordPresence.cpp
     KisOpenPane.cpp
     KisPart.cpp
     KisTemplate.cpp

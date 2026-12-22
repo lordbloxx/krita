@@ -117,8 +117,8 @@ QWidget *KisExBrushStrip::buildBrushControls(QWidget *parent)
     auto *bar = new QWidget(parent);
     bar->setObjectName(QStringLiteral("KritaExBrushControls"));
     auto *layout = new QVBoxLayout(bar);
-    layout->setContentsMargins(0, 2, 0, 1);
-    layout->setSpacing(6);
+    layout->setContentsMargins(0, 1, 0, 1);
+    layout->setSpacing(3);
 
     m_color = new QToolButton(bar);
     m_color->setObjectName(QStringLiteral("KritaExForegroundColor"));
@@ -350,8 +350,8 @@ void KisExBrushStrip::buildStrip()
     auto *container = new QWidget(this);
     container->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *layout = new QVBoxLayout(container);
-    layout->setContentsMargins(8, 5, 8, 6);
-    layout->setSpacing(5);
+    layout->setContentsMargins(6, 3, 6, 3);
+    layout->setSpacing(3);
     layout->addWidget(buildBrushControls(container));
     m_brushSettings = buildBrushSettings(container);
     layout->addWidget(m_brushSettings);

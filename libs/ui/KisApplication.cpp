@@ -250,14 +250,19 @@ KisApplication::KisApplication(const QString &key, int &argc, char **argv)
     KisConfig cfg(true);
     QString widgetStyleFromConfig = cfg.widgetStyle();
     QString defaultStyle = style()->objectName().toLower();
+#ifdef Q_OS_WIN
+    // EX uses one palette-aware style, including on migrated profiles.
+    // Native Windows controls can ignore the dark palette.
+    qApp->setStyle(QStringLiteral("fusion"));
+#else
     if (!widgetStyleFromConfig.isEmpty()) {
         qApp->setStyle(widgetStyleFromConfig);
     }
-#if defined Q_OS_WIN || defined Q_OS_MACOS || defined Q_OS_ANDROID
+#if defined Q_OS_MACOS || defined Q_OS_ANDROID
     else {
-        // default to Fusion instead of styles that use native theming
-        qApp->setStyle("fusion");
+        qApp->setStyle(QStringLiteral("fusion"));
     }
+#endif
 #endif
 
     /**

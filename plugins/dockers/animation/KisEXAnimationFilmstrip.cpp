@@ -29,7 +29,7 @@
 namespace {
 constexpr int pageSize = 24;
 constexpr int frameLimit = 10000;
-const QSize cardSize(88, 72);
+const QSize cardSize(83, 60);
 
 class FrameCard : public QStyledItemDelegate
 {
@@ -49,8 +49,9 @@ public:
         const QRect preview = card.adjusted(5, 4, -5, -o.fontMetrics.height() - 6);
         p->save();
         p->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-        p->setPen(o.palette.color(selected || focused ? QPalette::Highlight : QPalette::Mid));
-        p->setBrush(o.palette.brush(selected ? QPalette::Highlight : QPalette::Button));
+        // Accent outline, neutral card: thumbnails and numbers remain readable.
+        p->setPen(QPen(o.palette.color(selected || focused ? QPalette::Highlight : QPalette::Mid), selected ? 2 : 1));
+        p->setBrush(o.palette.brush(QPalette::Button));
         p->drawRoundedRect(card, 7, 7);
 
         const QPixmap thumbnail = index.data(Qt::DecorationRole).value<QPixmap>();
@@ -62,11 +63,11 @@ public:
             p->drawPixmap(thumbnailRect, thumbnail);
         } else if (index.data(Qt::UserRole).toBool()) {
             // Blank keyframes still differ from cells that hold the earlier drawing.
-            p->setPen(o.palette.color(selected ? QPalette::HighlightedText : QPalette::Text));
+            p->setPen(o.palette.color(QPalette::Text));
             p->drawEllipse(preview.center(), 3, 3);
         }
 
-        p->setPen(o.palette.color(selected ? QPalette::HighlightedText : QPalette::ButtonText));
+        p->setPen(o.palette.color(QPalette::ButtonText));
         const QRect label(card.left(), preview.bottom() + 2, card.width(), o.fontMetrics.height());
         p->drawText(label, Qt::AlignCenter, index.data(Qt::DisplayRole).toString());
         p->restore();
@@ -236,7 +237,7 @@ KisEXAnimationFilmstrip::KisEXAnimationFilmstrip(KisAnimTimelineFramesModel *sou
     nameButton(m_next, i18n("Next frame page"));
     m_add->setText(QStringLiteral("+"));
     m_add->setObjectName(QStringLiteral("KritaEXAnimationAddFrame"));
-    nameButton(m_add, i18n("Create a blank keyframe at the current frame"));
+    nameButton(m_add, i18n("Add a blank frame at the playhead or next free frame"));
     connect(m_previous, &QToolButton::clicked, this, [this] { changePage(m_model->pageStart / pageSize - 1); });
     connect(m_next, &QToolButton::clicked, this, [this] { changePage(m_model->pageStart / pageSize + 1); });
     connect(m_add, &QToolButton::clicked, this, &KisEXAnimationFilmstrip::addBlankFrame);
@@ -341,30 +342,38 @@ void KisEXAnimationFilmstrip::setPlaybackRunning(bool playing)
     updateControls();
 }
 
+int KisEXAnimationFilmstrip::nextBlankFrame() const
+{
+    if (m_playing || m_frame < 0 || m_frame >= m_model->count) return -1;
+    const QModelIndex current = m_model->cell(m_frame);
+    const auto node = current.isValid() ? m_model->source->nodeAt(current) : KisNodeSP();
+    if (!node || !KisAnimUtils::supportsContentFrames(node)) return -1;
+    // The plus button always has a useful meaning on an editable paint layer:
+    // use the selected empty cell, or append at the next unoccupied time.
+    for (int frame = m_frame; frame < m_model->count; ++frame) {
+        const QModelIndex cell = m_model->cell(frame);
+        if (!cell.isValid() || !cell.data(KisTimeBasedItemModel::FrameEditableRole).toBool()) return -1;
+        if (!cell.data(KisTimeBasedItemModel::FrameExistsRole).toBool()) return frame;
+    }
+    return -1;
+}
+
 void KisEXAnimationFilmstrip::updateControls()
 {
-    const QModelIndex cell = m_model->cell(m_frame);
-    const auto node = cell.isValid() ? m_model->source->nodeAt(cell) : KisNodeSP();
-    if (!node) {
-        m_add->setEnabled(false);
-    } else {
-        const QModelIndex selected = m_view->currentIndex();
-        const bool selectionMatchesPlayhead = selected.isValid() &&
-            m_model->pageStart + selected.row() == m_frame;
-        m_add->setEnabled(!m_playing && selectionMatchesPlayhead && KisAnimUtils::supportsContentFrames(node)
-            && cell.data(KisTimeBasedItemModel::FrameEditableRole).toBool()
-            && !cell.data(KisTimeBasedItemModel::FrameExistsRole).toBool());
-    }
+    const int target = nextBlankFrame();
+    m_add->setEnabled(target >= 0);
+    m_add->setToolTip(target >= 0 ? i18n("Create blank frame %1 and select it", target)
+                                 : i18n("Select an editable paint layer to add frames"));
     m_previous->setEnabled(!m_playing && m_model->pageStart > 0);
     m_next->setEnabled(!m_playing && m_model->pageStart + pageSize < m_model->count);
 }
 
 void KisEXAnimationFilmstrip::addBlankFrame()
 {
-    // Re-check live editability before attaching the normal undoable action
-    // to the current frame. An existing keyframe must never be overwritten.
-    updateControls();
-    if (m_add->isEnabled()) {
-        m_model->source->createFrame({m_model->cell(m_frame)});
+    const int target = nextBlankFrame();
+    if (target >= 0 && m_model->source->createFrame({m_model->cell(target)})) {
+        // The normal engine command is undoable and owns the raster keyframe.
+        // Seek only after it succeeds, so the next brush stroke lands there.
+        Q_EMIT seekRequested(target);
     }
 }

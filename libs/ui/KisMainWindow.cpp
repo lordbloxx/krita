@@ -151,6 +151,9 @@
 #include "KisView.h"
 #include "KisViewManager.h"
 #include "thememanager.h"
+#include "KisExSettingsDialog.h"
+#include "KisExDiscordPresence.h"
+#include <QListWidget>
 #include "kis_animation_importer.h"
 #include "dialogs/kis_dlg_import_image_sequence.h"
 #include "animation/KisDlgImportVideoAnimation.h"
@@ -1959,8 +1962,25 @@ void KisMainWindow::runExNativeUiSmoke(const QString &directory)
     showNormal();
     resize(qMin(1366, screen()->availableGeometry().width()), qMin(720, screen()->availableGeometry().height()));
     QTimer::singleShot(500, this, [this, capture, createProject, validate, fail, describeLayout] {
-        if (!capture(QStringLiteral("home")) || !createProject(false)) {
-            fail(QStringLiteral("Could not capture home/create drawing")); return;
+        if (!capture(QStringLiteral("home"))) {
+            fail(QStringLiteral("Could not capture home")); return;
+        }
+        auto *settings = findChild<QToolButton *>(QStringLiteral("KritaEXSettingsButton"));
+        bool settingsOk = false;
+        if (settings && settings->isVisible()) {
+            QObject timerContext;
+            QTimer::singleShot(120, &timerContext, [this, &settingsOk, directory = qEnvironmentVariable("KRITAEX_NATIVE_UI_SMOKE")] {
+                auto *dialog = findChild<QDialog *>(QStringLiteral("KritaEXSettings"));
+                if (!dialog) return;
+                auto *categories = dialog->findChild<QListWidget *>(QStringLiteral("KritaEXSettingsCategories"));
+                settingsOk = categories && categories->count() == 9 &&
+                    dialog->grab().save(QDir(directory).filePath(QStringLiteral("settings.png")));
+                dialog->reject();
+            });
+            settings->click();
+        }
+        if (!settingsOk || !createProject(false)) {
+            fail(QStringLiteral("Settings or drawing creation failed")); return;
         }
         QTimer::singleShot(1800, this, [this, capture, createProject, validate, fail, describeLayout] {
             if (!validate(false) || !capture(QStringLiteral("drawing"))) {
@@ -2249,6 +2269,8 @@ void KisMainWindow::showWelcomeScreen(bool show)
         scheduleExWindowRefresh();
 #endif
     }
+    updateKisExDiscordPresence(KisConfig(true).readEntry(QStringLiteral("KritaEXDiscordEnabled"), false),
+                              !show, !show && d->exAnimationVisible);
 }
 
 void KisMainWindow::slotFileNew()
@@ -3174,12 +3196,17 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
     if (!timeline || !d->widgetStack || d->widgetStack->currentIndex() != 1) enabled = false;
     d->exAnimationVisible = enabled;
     d->exAnimationWorkspace->setChecked(enabled);
+    d->exAnimationWorkspace->setText(enabled ? i18n("Animation") : i18n("Drawing"));
+    updateKisExDiscordPresence(KisConfig(true).readEntry(QStringLiteral("KritaEXDiscordEnabled"), false),
+                              d->widgetStack && d->widgetStack->currentIndex() == 1, enabled);
     if (!timeline) return;
     if (enabled) {
-        // Let the timeline span the full window rather than adding its
-        // minimum width to the widths of both sidebars.
-        setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
-        setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
+        // The timeline occupies the canvas column only. Both sidebars retain
+        // their full height, so a stacked brush/layer panel cannot force a
+        // compact window to grow when animation is opened. The scrollable
+        // timeline command row handles narrower widths.
+        setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+        setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
         // Never restore old dock states when changing modes.
         if (dockWidgetArea(timeline) != Qt::BottomDockWidgetArea || timeline->isFloating()) {
             timeline->setFloating(false);
@@ -3187,7 +3214,7 @@ void KisMainWindow::setExAnimationWorkspace(bool enabled)
             addDockWidget(Qt::BottomDockWidgetArea, timeline);
         }
         timeline->show();
-        resizeDocks({timeline}, {qBound(120, height() / 4, 180)}, Qt::Vertical);
+        resizeDocks({timeline}, {qBound(115, height() / 5, 156)}, Qt::Vertical);
     } else {
         timeline->hide();
         if (auto *onion = dockWidget(QStringLiteral("OnionSkinsDocker"))) onion->hide();
@@ -3235,7 +3262,7 @@ bool KisMainWindow::applyExDrawingWorkspace()
         tools->setStyleSheet(QStringLiteral(
             "QDockWidget#ToolBox { background:#202020; border:0; }"
             "QDockWidget#ToolBox QToolButton { border:1px solid transparent; border-radius:5px; padding:2px; }"
-            "QDockWidget#ToolBox QToolButton:checked { background:#555555; border-color:#777777; }"
+            "QDockWidget#ToolBox QToolButton:checked { background:palette(highlight); border-color:palette(highlight); }"
             "QDockWidget#ToolBox QToolButton:hover { background:#383838; border-color:#777777; }"));
         resizeDocks({tools}, {qMax(44, tools->minimumSizeHint().width())}, Qt::Horizontal);
     }
@@ -3740,7 +3767,8 @@ void KisMainWindow::installKritaExChrome()
         QToolBar#KritaEXChrome QToolButton { color:#f5f5f5; border:1px solid transparent; padding:4px; border-radius:5px; }
         QToolBar#KritaEXChrome QToolButton:disabled { color:#999999; }
         QToolBar#KritaEXChrome QToolButton:hover, QToolBar#KritaEXChrome QToolButton:focus { background:#383838; border-color:#777777; }
-        QToolBar#KritaEXChrome QToolButton:checked, QToolBar#KritaEXChrome QToolButton:pressed { background:#535353; }
+        QToolBar#KritaEXChrome QToolButton:checked { background:palette(highlight); color:palette(highlighted-text); }
+        QToolBar#KritaEXChrome QToolButton:pressed { background:#535353; }
     )"));
 
     auto *brand = new QWidget(chrome);
@@ -3851,6 +3879,36 @@ void KisMainWindow::installKritaExChrome()
     d->exDocumentChromeAction = chrome->addWidget(documentControls);
     d->exDocumentChromeAction->setVisible(d->widgetStack->currentIndex() == 1);
 
+    // Settings opens its own internal dialog. File/edit commands remain in Menu.
+    auto *settings = new QToolButton(chrome);
+    settings->setObjectName(QStringLiteral("KritaEXSettingsButton"));
+    settings->setIcon(KisIconUtils::loadIcon("configure"));
+    settings->setText(i18n("Settings"));
+    settings->setToolButtonStyle(settings->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    settings->setAccessibleName(i18n("Settings"));
+    settings->setToolTip(i18n("Open KritaEX settings"));
+    settings->setAutoRaise(true);
+    connect(settings, &QToolButton::clicked, this, [this] {
+        const auto configChanged = [this] {
+            // Configuration is persisted before calling engine observers.
+            KisConfigNotifier::instance()->notifyConfigChanged();
+            KisImageConfigNotifier::instance()->notifyConfigChanged();
+            if (d->viewManager) d->viewManager->showHideScrollbars();
+            updateKisExDiscordPresence(KisConfig(true).readEntry(QStringLiteral("KritaEXDiscordEnabled"), false),
+                                      d->widgetStack->currentIndex() == 1, d->exAnimationVisible);
+            // Dispatch accent only after the color chooser has closed; don't
+            // apply palettes or rebuild icons from its live preview signal.
+            QTimer::singleShot(0, this, [this] {
+                if (d->themeManager) d->themeManager->setCurrentTheme(Digikam::ThemeManager::defaultThemeName());
+            });
+        };
+        showKisExSettings(this,
+            actionCollection()->action(QStringLiteral("options_configure")),
+            actionCollection()->action(QStringLiteral("options_configure_keybinding")),
+            actionCollection()->action(QStringLiteral("help_about_app")), configChanged);
+    });
+    chrome->addWidget(settings);
+
     auto *gear = new QToolButton(chrome);
     gear->setObjectName(QStringLiteral("KritaEXApplicationMenu"));
     gear->setAutoRaise(true);
@@ -3872,7 +3930,7 @@ void KisMainWindow::installKritaExChrome()
                 applicationMenu->addAction(action);
         }
         applicationMenu->addSeparator();
-        for (const char *id : {"options_configure", "manage_resources", "manage_bundles", "help_contents",
+        for (const char *id : {"manage_resources", "manage_bundles", "help_contents",
                                "sysinfo", "help_about_app"}) {
             if (QAction *action = actionCollection()->action(QString::fromLatin1(id)))
                 applicationMenu->addAction(action);

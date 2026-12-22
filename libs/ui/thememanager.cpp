@@ -56,6 +56,7 @@
 // Calligra
 #include <kis_icon.h>
 #include <kis_config_notifier.h>
+#include <kis_config.h>
 
 #ifdef __APPLE__
 #include <QStyle>
@@ -67,7 +68,7 @@ namespace Digikam
 
 namespace {
 
-const QColor defaultAccent(104, 104, 104);
+const QColor defaultAccent(218, 65, 73);
 
 QColor mixColor(const QColor &from, const QColor &to, qreal amount)
 {
@@ -221,7 +222,8 @@ void ThemeManager::slotChangePalette()
     const QString theme = currentThemeName();
     const QString filename = d->themeMap.value(theme);
     if (theme == defaultThemeName()) {
-        d->activeAccent = defaultAccent;
+        const QColor saved(KisConfig(true).readEntry(QStringLiteral("KritaEXAccent"), defaultAccent.name()));
+        d->activeAccent = saved.isValid() ? saved : defaultAccent;
     } else {
         const auto config = KSharedConfig::openConfig(filename);
         const KConfigGroup metadata(config, "KritaEX");
