@@ -527,10 +527,7 @@ QList<QAction *> KisToolBrushFactory::createActionsImpl(KoToolManager *toolManag
     QList<QAction *> actions = KisToolPaintFactoryBase::createActionsImpl(toolManager);
 
     actions << actionRegistry->makeQAction("set_no_brush_smoothing", this);
-    actions << actionRegistry->makeQAction("set_simple_brush_smoothing", this);
     actions << actionRegistry->makeQAction("set_weighted_brush_smoothing", this);
-    actions << actionRegistry->makeQAction("set_stabilizer_brush_smoothing", this);
-    actions << actionRegistry->makeQAction("set_pixel_perfect_smoothing", this);
     actions << actionRegistry->makeQAction("toggle_assistant", this);
 
     return actions;

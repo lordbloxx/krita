@@ -238,11 +238,13 @@ jobs:
           $env:APPDATA = 'D:\ks\native-profile\Roaming'
           $env:LOCALAPPDATA = 'D:\ks\native-profile\Local'
           $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
           $uiDirectory = 'D:\ks\native-ui'
           New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA,$uiDirectory | Out-Null
           $env:KRITAEX_NATIVE_UI_SMOKE = $uiDirectory
           $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory (Split-Path $launcher -Parent) -ArgumentList '--nosplash' -RedirectStandardOutput (Join-Path $uiDirectory 'stdout.log') -RedirectStandardError (Join-Path $uiDirectory 'stderr.log')
           if (!$started.WaitForExit(180000)) { $started.Kill($true); throw 'Native UI project/brush smoke timed out' }
+          Get-Content (Join-Path $uiDirectory 'stderr.log') -Tail 120
           if ($started.ExitCode -ne 0) { Get-Content (Join-Path $uiDirectory 'stderr.log'); throw "Native UI project/brush smoke failed ($($started.ExitCode))" }
           foreach ($capture in @('home.png','drawing.png','animation.png','animation-small.png')) {
             if (!(Test-Path -LiteralPath (Join-Path $uiDirectory $capture) -PathType Leaf)) { throw "Native UI capture missing: $capture" }
