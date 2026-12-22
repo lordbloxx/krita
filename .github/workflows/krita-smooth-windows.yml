@@ -13,8 +13,6 @@ jobs:
     if: github.ref == 'refs/heads/krita-ex-v0.7'
     runs-on: windows-2025
     timeout-minutes: 330
-    outputs:
-      installer_inputs_ready: ${{ steps.installer_inputs.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,13 +105,6 @@ jobs:
         with:
           path: D:/ks/krita-ccache
           key: kritaex-ccache-v1-${{ runner.os }}-x64-${{ steps.kde_dependencies.outputs.cache_fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Upload native Windows interface captures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: KritaEX-Windows-native-ui
-          path: D:/ks/native-ui/*.png
-          if-no-files-found: ignore
       - name: Prepare and verify packaged files
         shell: pwsh
         run: |
@@ -128,17 +119,6 @@ jobs:
           7z t $optimized
           (Get-FileHash $optimized -Algorithm SHA256).Hash | Set-Content "$optimized.sha256"
           7z x $optimized -oD:\ks\smoke -y
-          $inputs = 'D:\ks\installer-inputs'
-          New-Item -ItemType Directory -Path $inputs | Out-Null
-          Copy-Item -LiteralPath 'D:\ks\krita\_build\krita\krita.ico','D:\ks\build-inputs.txt',$optimized,"$optimized.sha256" -Destination $inputs
-      - uses: actions/upload-artifact@v4
-        id: installer_inputs
-        with:
-          name: kritaex-installer-inputs
-          path: D:/ks/installer-inputs/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
       - name: Verify portable archive loads independently
         id: portable_smoke
         shell: pwsh
@@ -234,68 +214,47 @@ jobs:
             D:/ks/build-inputs.txt
             D:/ks/ccache-stats.txt
             D:/ks/theme-native-*.log
-  installer:
-    # A new VM has no resource cache, recent files or custom theme from the
-    # Qt fixture or the portable PNG/KRA round trip.
+  native-ui:
     needs: portable
-    if: ${{ !cancelled() && needs.portable.outputs.installer_inputs_ready == 'true' }}
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-        with:
-          path: krita
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: kritaex-installer-inputs
+          name: Krita-EX-win-x64
           path: D:/ks/inputs
-      - name: Verify and extract the same-revision portable package
+      - name: Verify and test portable drawing and animation on a clean profile
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $package = 'D:\ks\inputs\Krita-EX-win-x64.zip'
           $expected = (Get-Content -LiteralPath "$package.sha256" -Raw).Trim()
-          if ($expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ine $expected) {
-            throw 'Portable package SHA256 did not match the verified build'
-          }
+          if ($expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash $package -Algorithm SHA256).Hash -ine $expected) { throw 'Portable package SHA256 mismatch' }
           7z x $package -oD:\ks\smoke -y
-      - name: Build and smoke-test unsigned Inno Setup candidate
-        shell: pwsh
-        timeout-minutes: 25
-        run: |
-          & "$env:GITHUB_WORKSPACE\krita\packaging\windows\installer\build-kritaex-setup.ps1" `
-            -StagingParent D:\ks\smoke -RepositoryRoot "$env:GITHUB_WORKSPACE\krita" `
-            -OfficialIco D:\ks\inputs\krita.ico `
-            -OutputDirectory D:\ks\installer -BuildInputs D:\ks\inputs\build-inputs.txt
-      - uses: actions/upload-artifact@v4
-        if: ${{ success() && needs.portable.result == 'success' }}
-        with:
-          name: KritaEX-v0.7-Inno-Setup-candidate
-          path: |
-            D:/ks/installer/KritaEX-v0.7-Setup.exe
-            D:/ks/installer/KritaEX-v0.7-Setup.exe.sha256
-            D:/ks/installer/KritaEX-v0.7-Source.zip
-            D:/ks/installer/KritaEX-v0.7-Source.zip.sha256
-            D:/ks/installer/BUILD-INPUTS.txt
-          if-no-files-found: error
-          compression-level: 0
+          $exe = @(Get-ChildItem D:\ks\smoke -Filter krita.exe -Recurse -File)
+          if ($exe.Count -ne 1) { throw 'Expected exactly one portable krita.exe' }
+          $launcher = Join-Path (Split-Path $exe[0].DirectoryName -Parent) 'KritaEX.exe'
+          $env:APPDATA = 'D:\ks\native-profile\Roaming'
+          $env:LOCALAPPDATA = 'D:\ks\native-profile\Local'
+          $env:QT_QPA_PLATFORM = 'windows'
+          $uiDirectory = 'D:\ks\native-ui'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:LOCALAPPDATA,$uiDirectory | Out-Null
+          $env:KRITAEX_NATIVE_UI_SMOKE = $uiDirectory
+          $started = Start-Process -PassThru -FilePath $launcher -WorkingDirectory (Split-Path $launcher -Parent) -ArgumentList '--nosplash' -RedirectStandardOutput (Join-Path $uiDirectory 'stdout.log') -RedirectStandardError (Join-Path $uiDirectory 'stderr.log')
+          if (!$started.WaitForExit(180000)) { $started.Kill($true); throw 'Native UI project/brush smoke timed out' }
+          if ($started.ExitCode -ne 0) { Get-Content (Join-Path $uiDirectory 'stderr.log'); throw "Native UI project/brush smoke failed ($($started.ExitCode))" }
+          foreach ($capture in @('home.png','drawing.png','animation.png','animation-small.png')) {
+            if (!(Test-Path -LiteralPath (Join-Path $uiDirectory $capture) -PathType Leaf)) { throw "Native UI capture missing: $capture" }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-installer-diagnostics
-          path: |
-            D:/ks/installer/setup.log
-            D:/ks/installer/uninstall.log
-            D:/ks/installer/installed-version*.log
-            D:/ks/installer/installed-first-launch.png
-            D:/ks/installer/installed-picker-*.png
-            D:/ks/installer/native-ui/*.png
-            D:/ks/installer/native-ui/*.log
+          name: KritaEX-Windows-native-ui
+          path: D:/ks/native-ui/
+          if-no-files-found: warn
   upgrade-profile:
-    # A second clean VM keeps the upgrade fixture out of clean-start timings.
-    needs: installer
+    needs: portable
     runs-on: windows-2025
     timeout-minutes: 25
     permissions:
@@ -311,36 +270,26 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          # Successful published v0.5 build, commit 2f01b26137d18e56b61e8ce5c57f934fc8223eca
           run-id: 50669162505
           name: Krita-EX-win-x64
           path: D:/ks/previous
       - uses: actions/download-artifact@v4
         with:
-          name: KritaEX-v0.7-Inno-Setup-candidate
+          name: Krita-EX-win-x64
           path: D:/ks/candidate
-      - name: Verify the installer preserves the delivered v0.5 profile
+      - name: Verify portable v0.7 preserves the delivered v0.5 profile
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $oldZip = 'D:\ks\previous\Krita-EX-win-x64.zip'
-          $setup = 'D:\ks\candidate\KritaEX-v0.7-Setup.exe'
-          $expected = (Get-Content -LiteralPath "$setup.sha256" -Raw).Trim()
-          # Verify the baseline payload against the checksum from its pinned run.
-          $oldExpected = (Get-Content -LiteralPath "$oldZip.sha256" -Raw).Trim()
-          if ($oldExpected -notmatch '^[A-Fa-f0-9]{64}$' -or
-              (Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ine $oldExpected -or
-              $expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ine $expected) {
-            throw 'Upgrade fixture payload hash mismatch'
+          $newZip = 'D:\ks\candidate\Krita-EX-win-x64.zip'
+          foreach ($zip in @($oldZip,$newZip)) {
+            $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()
+            if ($expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash $zip -Algorithm SHA256).Hash -ine $expected) { throw 'Upgrade fixture payload hash mismatch' }
           }
           7z x $oldZip -oD:\ks\baseline -y
-          & "$env:GITHUB_WORKSPACE\packaging\windows\installer\test-kritaex-upgrade.ps1" `
-            -PreviousRoot 'D:\ks\baseline\krita-x64-5.4.0-prealpha-2f01b26137d1' `
-            -Setup $setup -OutputDirectory D:\ks\upgrade
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-upgrade-diagnostics
-          path: D:/ks/upgrade/upgrade-setup.log
-          if-no-files-found: ignore
+          7z x $newZip -oD:\ks\new -y
+          $exe = @(Get-ChildItem D:\ks\new -Filter krita.exe -Recurse -File)
+          if ($exe.Count -ne 1) { throw 'Expected exactly one candidate executable' }
+          & "$env:GITHUB_WORKSPACE\build-tools\ci-scripts\test-kritaex-portable-upgrade.ps1" -PreviousRoot 'D:\ks\baseline\krita-x64-5.4.0-prealpha-2f01b26137d1' -CandidateRoot (Split-Path $exe[0].DirectoryName -Parent) -OutputDirectory D:\ks\upgrade
