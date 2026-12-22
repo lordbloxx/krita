@@ -1977,7 +1977,12 @@ void KisMainWindow::runExNativeUiSmoke(const QString &directory)
                             fail(QStringLiteral("Small window lost essential panels")); return;
                         }
                         qInfo() << "KritaEX native UI passed";
-                        QCoreApplication::exit(0);
+                        // Quit the way a user does: close the window so the open
+                        // documents and canvases are torn down in order. Exiting the
+                        // event loop directly crashes during static destruction.
+                        d->mdiArea->closeAllSubWindows();
+                        QTimer::singleShot(0, this, [this] { close(); });
+                        QTimer::singleShot(15000, qApp, [] { QCoreApplication::exit(0); });
                     });
                 });
             });
