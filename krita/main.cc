@@ -894,6 +894,9 @@ if (!qEnvironmentVariableIsEmpty("KRITA_OPENGL_DEBUG")) {
     app.setSingleApplicationReady();
 
     int state = KisApplication::exec();
+    if (app.property("kritaex.smokeExit").isValid()) {
+        state = app.property("kritaex.smokeExit").toInt();
+    }
 
     {
         QSettings kritarc(configPath.absoluteFilePath("kritadisplayrc"), QSettings::IniFormat);

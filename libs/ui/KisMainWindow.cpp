@@ -1887,9 +1887,34 @@ void KisMainWindow::changeEvent(QEvent *event)
 // than a mock UI. The output captures use the application's real widget tree.
 void KisMainWindow::runExNativeUiSmoke(const QString &directory)
 {
-    const auto fail = [](const QString &reason) {
+    const auto fail = [this](const QString &reason) {
         qCritical().noquote() << "KritaEX native UI:" << reason;
-        QCoreApplication::exit(73);
+        // Tear down like a normal quit so a failed check reports its own reason
+        // instead of crashing in static destruction. main() returns this code.
+        qApp->setProperty("kritaex.smokeExit", 73);
+        d->mdiArea->closeAllSubWindows();
+        QTimer::singleShot(0, this, [this] { close(); });
+        QTimer::singleShot(15000, qApp, [] { QCoreApplication::exit(73); });
+    };
+    const auto describeLayout = [this] {
+        qInfo() << "KritaEX layout: window" << size() << "minimumSizeHint" << minimumSizeHint()
+                << "minimumSize" << minimumSize() << "central" << (centralWidget() ? centralWidget()->minimumSizeHint() : QSize());
+        const auto docks = findChildren<QDockWidget *>();
+        for (QDockWidget *dock : docks) {
+            if (!dock->isVisible()) continue;
+            qInfo() << "KritaEX layout: dock" << dock->objectName() << "size" << dock->size()
+                    << "minimumSizeHint" << dock->minimumSizeHint() << "sizeHint" << dock->sizeHint()
+                    << "area" << dockWidgetArea(dock);
+        }
+        const auto bars = findChildren<QToolBar *>();
+        for (QToolBar *bar : bars) {
+            if (!bar->isVisible()) continue;
+            qInfo() << "KritaEX layout: toolbar" << bar->objectName() << "size" << bar->size()
+                    << "minimumSizeHint" << bar->minimumSizeHint();
+        }
+        if (statusBar() && statusBar()->isVisible()) {
+            qInfo() << "KritaEX layout: statusbar" << statusBar()->size() << statusBar()->minimumSizeHint();
+        }
     };
     const auto capture = [this, directory](const QString &name) {
         const QPixmap shot = grab();
@@ -1933,11 +1958,11 @@ void KisMainWindow::runExNativeUiSmoke(const QString &directory)
     }
     showNormal();
     resize(qMin(1366, screen()->availableGeometry().width()), qMin(720, screen()->availableGeometry().height()));
-    QTimer::singleShot(500, this, [this, capture, createProject, validate, fail] {
+    QTimer::singleShot(500, this, [this, capture, createProject, validate, fail, describeLayout] {
         if (!capture(QStringLiteral("home")) || !createProject(false)) {
             fail(QStringLiteral("Could not capture home/create drawing")); return;
         }
-        QTimer::singleShot(1800, this, [this, capture, createProject, validate, fail] {
+        QTimer::singleShot(1800, this, [this, capture, createProject, validate, fail, describeLayout] {
             if (!validate(false) || !capture(QStringLiteral("drawing"))) {
                 fail(QStringLiteral("Drawing panels or stage missing")); return;
             }
@@ -1962,11 +1987,11 @@ void KisMainWindow::runExNativeUiSmoke(const QString &directory)
             if (!switched) { fail(QStringLiteral("Brush selection did not change the active preset")); return; }
             qInfo() << "KritaEX native UI brush selection passed";
             closeCurrentWindow();
-            QTimer::singleShot(800, this, [this, capture, createProject, validate, fail] {
+            QTimer::singleShot(800, this, [this, capture, createProject, validate, fail, describeLayout] {
                 if (!createProject(true)) {
                     fail(QStringLiteral("Could not create an animation project")); return;
                 }
-                QTimer::singleShot(1800, this, [this, capture, validate, fail] {
+                QTimer::singleShot(1800, this, [this, capture, validate, fail, describeLayout] {
                     if (!validate(true) || !capture(QStringLiteral("animation"))) {
                         fail(QStringLiteral("Animation panels or stage missing")); return;
                     }
@@ -1974,11 +1999,12 @@ void KisMainWindow::runExNativeUiSmoke(const QString &directory)
                     const QSize smallTarget(qMin(1000, screen()->availableGeometry().width()),
                                             qMin(640, screen()->availableGeometry().height()));
                     resize(smallTarget);
-                    QTimer::singleShot(600, this, [this, capture, validate, fail, smallTarget] {
+                    QTimer::singleShot(600, this, [this, capture, validate, fail, smallTarget, describeLayout] {
                         if (!validate(true) || !capture(QStringLiteral("animation-small"))) {
                             fail(QStringLiteral("Small window lost essential panels")); return;
                         }
                         if (width() > smallTarget.width() || height() > smallTarget.height()) {
+                            describeLayout();
                             fail(QStringLiteral("Animation refuses compact window size")); return;
                         }
                         const QSize stableSize = size();
