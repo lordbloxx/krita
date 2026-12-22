@@ -40,8 +40,18 @@ jobs:
           Invoke-WebRequest https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip -OutFile ninja.zip
           7z x ninja.zip -oninja -y
           Set-Location D:\ks\krita
-          git clone --depth 1 --branch master https://invent.kde.org/packaging/krita-deps-management.git
-          git clone --depth 1 https://invent.kde.org/packaging/krita-ci-utilities.git krita-deps-management/ci-utilities
+          # Official KDE GitHub mirrors avoid the invent.kde.org HTTP 403
+          # observed on Windows runners. Use the audited master revisions.
+          git init krita-deps-management
+          git -C krita-deps-management remote add origin https://github.com/KDE/krita-deps-management.git
+          git -C krita-deps-management fetch --depth 1 https://github.com/KDE/krita-deps-management.git 3e9eb8a143c114aa33520421a67c8edfeef649ee
+          git -C krita-deps-management checkout --detach FETCH_HEAD
+          git init krita-deps-management/ci-utilities
+          git -C krita-deps-management/ci-utilities remote add origin https://github.com/KDE/krita-ci-utilities.git
+          git -C krita-deps-management/ci-utilities fetch --depth 1 https://github.com/KDE/krita-ci-utilities.git b591f0ef834d061329707e8841b97ff6a0b3c48b
+          git -C krita-deps-management/ci-utilities checkout --detach FETCH_HEAD
+          if ((git -C krita-deps-management rev-parse HEAD).Trim() -ne '3e9eb8a143c114aa33520421a67c8edfeef649ee') { throw 'KDE dependencies revision changed; audit before updating' }
+          if ((git -C krita-deps-management/ci-utilities rev-parse HEAD).Trim() -ne 'b591f0ef834d061329707e8841b97ff6a0b3c48b') { throw 'KDE CI utilities revision changed; audit before updating' }
           @(
             "KritaEX=$env:GITHUB_SHA"
             "KritaDepsManagement=$(git -C krita-deps-management rev-parse HEAD)"
@@ -246,7 +256,7 @@ jobs:
           if (!$started.WaitForExit(180000)) { $started.Kill($true); throw 'Native UI project/brush smoke timed out' }
           Get-Content (Join-Path $uiDirectory 'stderr.log') -Tail 120
           if ($started.ExitCode -ne 0) { Get-Content (Join-Path $uiDirectory 'stderr.log'); throw "Native UI project/brush smoke failed ($($started.ExitCode))" }
-          foreach ($capture in @('home.png','drawing.png','animation.png','animation-small.png')) {
+          foreach ($capture in @('home.png','settings.png','drawing.png','animation.png','animation-small.png')) {
             if (!(Test-Path -LiteralPath (Join-Path $uiDirectory $capture) -PathType Leaf)) { throw "Native UI capture missing: $capture" }
           }
       - uses: actions/upload-artifact@v4
@@ -295,3 +305,53 @@ jobs:
           $exe = @(Get-ChildItem D:\ks\new -Filter krita.exe -Recurse -File)
           if ($exe.Count -ne 1) { throw 'Expected exactly one candidate executable' }
           & "$env:GITHUB_WORKSPACE\build-tools\ci-scripts\test-kritaex-portable-upgrade.ps1" -PreviousRoot 'D:\ks\baseline\krita-x64-5.4.0-prealpha-2f01b26137d1' -CandidateRoot (Split-Path $exe[0].DirectoryName -Parent) -OutputDirectory D:\ks\upgrade
+
+  installer:
+    # Publish a setup only when the same revision passes ALL runtime gates.
+    needs: [portable, native-ui, upgrade-profile]
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Krita-EX-win-x64
+          path: D:/ks/installer-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-diagnostics
+          path: D:/ks/installer-diagnostics
+      - name: Create and verify the Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          $package = 'D:\ks\installer-inputs\Krita-EX-win-x64.zip'
+          $expected = (Get-Content -LiteralPath "$package.sha256" -Raw).Trim()
+          if ($expected -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash $package -Algorithm SHA256).Hash -ine $expected) { throw 'Installer input SHA256 mismatch' }
+          7z x $package -oD:\ks\installer-stage -y
+          $inputs = @(Get-ChildItem D:\ks\installer-diagnostics -Filter build-inputs.txt -Recurse -File)
+          if ($inputs.Count -ne 1) { throw 'Missing recorded build inputs' }
+          & "$env:GITHUB_WORKSPACE\packaging\windows\installer\build-kritaex-setup.ps1" -StagingParent 'D:\ks\installer-stage' -RepositoryRoot $env:GITHUB_WORKSPACE -OfficialIco "$env:GITHUB_WORKSPACE\krita\pics\branding\default\krita.ico" -OutputDirectory 'D:\ks\installer-output' -BuildInputs $inputs[0].FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KritaEX-v0.7-Setup
+          path: |
+            D:/ks/installer-output/KritaEX-v0.7-Setup.exe
+            D:/ks/installer-output/KritaEX-v0.7-Setup.exe.sha256
+            D:/ks/installer-output/KritaEX-v0.7-Source.zip
+            D:/ks/installer-output/KritaEX-v0.7-Source.zip.sha256
+            D:/ks/installer-output/BUILD-INPUTS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: KritaEX-Installer-diagnostics
+          path: |
+            D:/ks/installer-output/*.log
+            D:/ks/installer-output/*.png
+            D:/ks/installer-output/native-ui/
+          if-no-files-found: warn
